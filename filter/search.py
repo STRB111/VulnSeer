@@ -8,7 +8,7 @@ SHOW = ("exploited", "new", "news", "unscored", "changed")  # the choices for "s
 NEW_DAYS = 7  # how long a CVE counts as new
 BIG_RISE = 5  # how many points a score must rise in a day to count as changed
 MOST = 200  # the highest limit
-MOST_WORDS = 32  # further words of a search are ignored, to keep a pasted page of text from slowing everyone down
+MOST_WORDS = 100  # the most words in a search, to keep a pasted page of text from slowing everyone down
 QUERY_SECONDS = 5  # stop a search that takes longer. The webpage gives up after 10
 
 
@@ -21,6 +21,35 @@ def yesterday():
     return (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def match_words(q, most=None):
+    """The search words as a query for the full-text index, or None if q has no words.
+
+    The word "or" separates alternatives, and within one all words must match: "cisco ios or fortinet" finds CVEs with
+    both cisco and ios, and CVEs with fortinet. More than most words raise ValueError.
+    """
+    alternatives, count = [], 0
+    for text in re.split(r"(?<!\S)or(?!\S)", q, flags=re.I):  # only as a word of its own, so not in "either-or"
+        # Only letters and digits are kept, so nothing in q can act as search syntax. The start of a word is enough to
+        # match, except for words of one or two letters, which would match far too much.
+        words = list(dict.fromkeys(re.findall(r"[^\W_]+", text)))
+        count += len(words)
+        if words:
+            alternatives.append("(" + " AND ".join(f'"{w}"' + ("*" if len(w) > 2 else "") for w in words) + ")")
+    if most and count > most:
+        raise ValueError(f"a search can have up to {most} words")
+    return " OR ".join(alternatives) or None
+
+
+def list_matches(db, terms):
+    """Put the CVEs that match at least one of the terms in the temporary table listed.
+
+    Each term is a search of its own, so there can be any number of them.
+    """
+    db.execute("CREATE TEMP TABLE listed(n INTEGER PRIMARY KEY)")
+    db.executemany("INSERT OR IGNORE INTO listed SELECT rowid FROM words WHERE words MATCH ?",
+                   [(match,) for match in map(match_words, terms) if match])
+
+
 def conditions(q, window, show, news_days):
     """The conditions as SQL about items i, and the values for its question marks. None means nothing can match."""
     where, args = [], []
@@ -30,12 +59,9 @@ def conditions(q, window, show, news_days):
         args.extend(values)
 
     if q:
-        # Only letters and digits are kept, so nothing in q can act as search syntax. The start of a word is enough to
-        # match, except for words of one or two letters, which would match far too much.
-        words = list(dict.fromkeys(re.findall(r"[^\W_]+", q)))[:MOST_WORDS]
-        if not words:
+        match = match_words(q, MOST_WORDS)
+        if not match:
             return None
-        match = " AND ".join(f'"{w}"' + ("*" if len(w) > 2 else "") for w in words)
         add("i.n IN (SELECT rowid FROM words WHERE words MATCH ?)", match)
     if TIMES[window]:
         add("i.active>=?", day(TIMES[window]))
@@ -63,12 +89,16 @@ def scores_before(db, ids, start):
     return {r["id"]: r["score"] for r in rows}
 
 
-def search(db, news_days, q="", time="all", show=(), limit=50, offset=0):
-    """The matching CVEs, highest score first, and how each has changed since yesterday."""
+def search(db, news_days, q="", time="all", show=(), limit=50, offset=0, terms=None):
+    """The matching CVEs, highest score first, and how each has changed since yesterday. With terms, a list of searches,
+    a CVE must also match at least one of those."""
     found = conditions(q, time, show, news_days)
     if found is None:
         return {"total": 0, "items": []}
     where, args = found
+    if terms is not None:
+        list_matches(db, terms)
+        where += " AND i.n IN (SELECT n FROM listed)"
     total = db.execute(f"SELECT count(*) FROM items i WHERE {where}", args).fetchone()[0]
     rows = db.execute(f"""SELECT i.id,i.score,i.published FROM items i WHERE {where}
         ORDER BY i.score DESC, i.n LIMIT ? OFFSET ?""", (*args, limit, offset)).fetchall()
@@ -130,9 +160,10 @@ def check(options, known):
             raise ValueError(f"{name} must be a whole number from {low} to {high}")
 
 
-def answer(db, question):
+def answer(db, question, **local):
     """Answer one question, such as {"ask": "search", "q": "apache"}. Raises ValueError if the question makes no sense,
-    and LookupError if the index is still empty."""
+    and LookupError if the index is still empty. local has options that a question can't: the terms of search. They come
+    from the person at this computer, so there is no time limit with them."""
     if not isinstance(question, dict) or question.get("ask") not in tuple(KINDS):
         raise ValueError('a question needs "ask" to be "search" or "events"')
     view, known = KINDS[question["ask"]]
@@ -142,9 +173,10 @@ def answer(db, question):
     if not about.get("scored_at"):
         raise LookupError("the search index isn't ready yet")
     stop = time.monotonic() + QUERY_SECONDS
-    db.set_progress_handler(lambda: time.monotonic() > stop, 20000)  # SQLite stops the query when this returns True
+    if not local:
+        db.set_progress_handler(lambda: time.monotonic() > stop, 20000)  # SQLite stops the query when this returns True
     try:
-        found = view(db, float(about["news_days"]), **options)
+        found = view(db, float(about["news_days"]), **options, **local)
         return {"scored_at": about["scored_at"], "rises_since": about["rises_since"], **found}
     finally:
         db.set_progress_handler(None, 0)
