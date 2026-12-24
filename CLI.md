@@ -46,7 +46,7 @@ The search index is written to `vulnseer.db.filter.db`. To put it elsewhere, giv
 | `score` | Recalculate scores after a change to `settings.json` |
 | `status` | Last update and last error of each source |
 
-Sources: `cve`, `kev`, `epss`, `hn`, `installs`, `cisa`, `certeu`, `ncsc`. `--settings FILE` uses another settings file.
+Sources: `cve`, `kev`, `metasploit`, `epss`, `hn`, `installs`, `cisa`, `certeu`, `ncsc`. `--settings FILE` uses another settings file.
 
 ## Serve the website
 

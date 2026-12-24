@@ -2,7 +2,7 @@
   "weights": {"severity": 70, "usage": 10, "prevalence": 10, "publicity": 10},
   "unscored_severity": 5.0,
   "no_data_share": 0.5,
-  "usage": {"confirmed_attacks": 1.0, "public_exploit": 0.4, "epss_factor": 0.9},
+  "usage": {"confirmed_attacks": 1.0, "ready_made_exploit": 0.7, "public_exploit": 0.4, "epss_factor": 0.9},
   "publicity": {
     "half_life_days": 3,
     "window_days": 30,
@@ -11,5 +11,5 @@
     "votes_per_extra_point": 100
   },
   "cycle_minutes": 20,
-  "minute_offsets": {"cve": 0, "kev": 2, "epss": 5, "hn": 7, "cisa": 10, "installs": 12, "certeu": 15, "ncsc": 17}
+  "minute_offsets": {"cve": 0, "kev": 2, "metasploit": 4, "epss": 6, "hn": 8, "cisa": 10, "installs": 12, "certeu": 15, "ncsc": 17}
 }

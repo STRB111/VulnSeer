@@ -28,8 +28,8 @@ def layout(title, body, here="", description="", noindex=False, feed=""):
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="in"><a class="brand" href="/">{SITE}</a><nav aria-label="Main">{nav}</nav></div></header>
 <main id="main" class="in">{body}</main>
-<footer><div class="in"><p>Data from the CVE List, CISA, EPSS by FIRST, Hacker News, CERT-EU, the UK NCSC, WordPress.org, PyPI and Debian Popularity Contest. This site isn't affiliated with or endorsed by any of them.</p>
-<p>CERT-EU advisory titles are used under <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener">CC BY 4.0</a>. Contains public sector information licensed under the <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" rel="noopener">Open Government Licence v3.0</a>.</p>
+<footer><div class="in"><p>Data from the CVE List, CISA, EPSS by FIRST, Metasploit, Hacker News, CERT-EU, the UK NCSC, WordPress.org, PyPI and Debian Popularity Contest. This site isn't affiliated with or endorsed by any of them.</p>
+<p>CERT-EU advisory titles are used under <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener">CC BY 4.0</a>. Contains public sector information licensed under the <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" rel="noopener">Open Government Licence v3.0</a>. Metasploit module names are © Rapid7, Inc., used under the <a href="/static/metasploit-license.txt">BSD 3-clause licence</a>.</p>
 <p>Scores are a guide to what to look at first. Check the vendor's advisory before you act.</p></div></footer></body></html>"""
 
 

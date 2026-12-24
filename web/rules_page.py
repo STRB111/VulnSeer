@@ -26,6 +26,9 @@ def rules_page(site, db, _):
         return message("404 Not Found", "How we rank", "This data doesn't say how it was scored.")
     w, u, p = max_points(cfg), cfg["usage"], cfg["publicity"]
     shares = [(css, w[part], name) for css, part, name in PARTS if part in w]
+    # Another collector may not look for these
+    ready_made = (f"\n<li>Metasploit, a widely used testing tool, has a ready-made exploit: {points(w['usage'] * u['ready_made_exploit'])} points. "
+                  "That takes less skill to use than other public code.</li>") if "ready_made_exploit" in u else ""
     # These sections are only there if the ranking, or this website, has what they explain.
     users = f"""<h2>Number of users, up to {points(w['prevalence'])} points</h2>
 <p>The more people use a product, the more points it earns. Nobody publishes user counts for everything, so we use the best free sign for each kind of product:</p>
@@ -39,7 +42,7 @@ def rules_page(site, db, _):
     no_data = f"""<h2>When we have no data</h2>
 <p>A gap in the data doesn't mean a flaw is safe, so severity and use in attacks get a set value until we know more:</p>
 <ul><li>Severity: no rating yet counts as {cfg['unscored_severity']:.1f} out of 10, which earns {points(cfg['unscored_severity'] * w['severity'] / 10)} of {points(w['severity'])} points.</li>
-<li>Use in attacks: with nothing from CISA or EPSS, it earns {points(w['usage'] * share)} of {points(w['usage'])} points.</li></ul>
+<li>Use in attacks: with nothing from {"CISA, EPSS or Metasploit" if ready_made else "CISA or EPSS"}, it earns {points(w['usage'] * share)} of {points(w['usage'])} points.</li></ul>
 {left_out}
 <p>No stories means no publicity, so that earns 0. The page for each CVE says when data was missing.</p>"""
     about_filter = f"""<h2>What the list shows first</h2>
@@ -55,9 +58,9 @@ def rules_page(site, db, _):
 <p>The CVSS rating, which runs from 0 to 10, times {points(w['severity'] / 10)}. A 9.8 earns {points(9.8 * w['severity'] / 10)} points. We use the rating from the organization that reported the CVE. If it gave none, we use CISA's. When there are several CVSS versions, the newest counts.</p>
 <p>Many new CVEs have no rating yet. We count those as {cfg['unscored_severity']:.1f} and say so on their page.</p>
 <h2>Use in attacks, up to {points(w['usage'])} points</h2>
-<p>We look at three signs, and only the strongest counts:</p>
-<ul><li>CISA has confirmed attacks: {points(w['usage'] * u['confirmed_attacks'])} points.</li>
-<li>Exploit code is public: {points(w['usage'] * u['public_exploit'])} points.</li>
+<p>We look at {"four" if ready_made else "three"} signs, and only the strongest counts:</p>
+<ul><li>CISA has confirmed attacks: {points(w['usage'] * u['confirmed_attacks'])} points.</li>{ready_made}
+<li>{"Other exploit" if ready_made else "Exploit"} code is public: {points(w['usage'] * u['public_exploit'])} points.</li>
 <li>EPSS, an estimate of the chance of attack in the next 30 days: up to {points(w['usage'] * u['epss_factor'])} points. A 50% chance earns {points(w['usage'] * u['epss_factor'] / 2)}.</li></ul>
 {users}
 <h2>Publicity, up to {points(w['publicity'])} points</h2>

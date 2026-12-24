@@ -10,7 +10,7 @@ from pathlib import Path
 
 from database import iso, now, parse_time, set_state
 
-FORMULA = 2  # raise this when the code that works out scores changes, so a filter doesn't report it as scores rising
+FORMULA = 3  # raise this when the code that works out scores changes, so a filter doesn't report it as scores rising
 
 
 def short(n):
@@ -75,7 +75,7 @@ class Prevalence:
         return None, None
 
 
-def score_parts(cfg, cvss, exploitation, in_kev, epss, stories, prevalence=None):
+def score_parts(cfg, cvss, exploitation, in_kev, epss, stories, prevalence=None, ready_made=False):
     """The parts of one CVE's score: (severity, usage, publicity, prevalence) points.
 
     stories is a list of (source, age in days, votes, number of CVEs the story names).
@@ -87,6 +87,7 @@ def score_parts(cfg, cvss, exploitation, in_kev, epss, stories, prevalence=None)
       unscored_severity              the severity rating (0 to 10) to use for a CVE without one
       no_data_share                  the share of the usage points for a CVE without any data on attacks
       usage.confirmed_attacks        share of the points when the CVE is known to be used in attacks
+      usage.ready_made_exploit       share when Metasploit has a ready-made exploit for it
       usage.public_exploit           share when code to exploit it is public
       usage.epss_factor              share when EPSS says that an attack is certain; less in proportion. Highest one counts
       publicity.story_value          what a new story is worth, for each source
@@ -99,12 +100,14 @@ def score_parts(cfg, cvss, exploitation, in_kev, epss, stories, prevalence=None)
 
     severity = (cfg["unscored_severity"] if cvss is None else cvss) / 10
 
-    if not in_kev and not exploitation and epss is None:
+    if not in_kev and not ready_made and not exploitation and epss is None:
         usage = cfg.get("no_data_share", 0.5)
     else:
         usage = usage_cfg["epss_factor"] * (epss or 0)
         if in_kev or exploitation == "active":
             usage = max(usage, usage_cfg["confirmed_attacks"])
+        elif ready_made:
+            usage = max(usage, usage_cfg["ready_made_exploit"])
         elif exploitation == "poc":
             usage = max(usage, usage_cfg["public_exploit"])
 
@@ -149,12 +152,14 @@ def rescore(db, cfg):
     """
     started = now()
     stories, prevalence, changes = stories_by_cve(db, started), Prevalence(db), []
-    for cve, cvss, exploitation, vendor, product, ecosystem, package, kev, kev_name, epss, *old in db.execute("""
-            SELECT c.id, c.cvss, c.exploitation, c.vendor, c.product, c.ecosystem, c.package, k.id, k.name, e.probability,
+    for cve, cvss, exploitation, vendor, product, ecosystem, package, kev, kev_name, epss, exploit, *old in db.execute("""
+            SELECT c.id, c.cvss, c.exploitation, c.vendor, c.product, c.ecosystem, c.package, k.id, k.name, e.probability, x.id,
               c.severity_pts, c.usage_pts, c.publicity_pts, c.prevalence_pts, c.prevalence_note
-            FROM cves c LEFT JOIN kev k ON k.id=c.id LEFT JOIN epss e ON e.id=c.id"""):
+            FROM cves c LEFT JOIN kev k ON k.id=c.id LEFT JOIN epss e ON e.id=c.id
+              LEFT JOIN metasploit x ON x.id=c.id"""):
         share, why = prevalence.of(vendor, product, ecosystem, package, kev_name)
-        parts = score_parts(cfg, cvss, exploitation, kev is not None, epss, stories.get(cve, ()), share)
+        parts = score_parts(cfg, cvss, exploitation, kev is not None, epss, stories.get(cve, ()), share,
+                            exploit is not None)
         if [*parts, why] != old:
             changes.append((round(sum(p or 0 for p in parts), 2), *parts, why, cve))
     with db:

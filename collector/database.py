@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS cves(
 CREATE INDEX IF NOT EXISTS cves_score ON cves(score DESC);
 CREATE TABLE IF NOT EXISTS kev(
   id TEXT PRIMARY KEY, name TEXT, added TEXT, due TEXT, ransomware TEXT, action TEXT);
+CREATE TABLE IF NOT EXISTS metasploit(id TEXT PRIMARY KEY, name TEXT, url TEXT);
 CREATE TABLE IF NOT EXISTS epss(id TEXT PRIMARY KEY, probability REAL, percentile REAL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS news(
   source TEXT, key TEXT, title TEXT, url TEXT, votes INTEGER, published TEXT, PRIMARY KEY(source, key));

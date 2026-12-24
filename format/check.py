@@ -11,6 +11,7 @@ from urllib.parse import quote
 HERE = Path(__file__).parent
 FORMAT = "1"
 ANSWER_SECONDS = 10  # as long as the webpage waits
+OPTIONAL = {"metasploit"}  # tables in schema.sql that a data file may leave out
 
 # SQL that is true when a column holds text that isn't a time or date. Missing values are allowed.
 NOT_A_TIME = ("{0} IS NOT NULL AND {0}!='' AND (julianday({0}) IS NULL"
@@ -33,6 +34,7 @@ MISTAKES = [
     ("epss", "probability or percentile isn't from 0 to 1",
      "coalesce(probability,-1) NOT BETWEEN 0 AND 1 OR coalesce(percentile,-1) NOT BETWEEN 0 AND 1"),
     ("news", "url doesn't start with https://", "url IS NULL OR url NOT LIKE 'https://%'"),
+    ("metasploit", "url doesn't start with https://", "url IS NULL OR url NOT LIKE 'https://%'"),
     ("news_cves", "the story isn't in news",
      "NOT EXISTS(SELECT 1 FROM news n WHERE n.source=news_cves.source AND n.key=news_cves.key)"),
     *[(table, f"{column} isn't a time or date", NOT_A_TIME.format(column)) for table, column in TIME_COLUMNS]]
@@ -63,12 +65,15 @@ def check_data(path):
         have, wrong = columns(db), []
         for table, names in columns(wanted).items():
             if table not in have:
-                wrong.append(f"there is no table {table}")
+                if table not in OPTIONAL:
+                    wrong.append(f"there is no table {table}")
             elif names - have[table]:
                 wrong.append(f"table {table} has no column {', '.join(sorted(names - have[table]))}")
         if wrong:
             return wrong
         for table, what, sql in MISTAKES:
+            if table not in have:
+                continue
             n, example = db.execute(f"SELECT count(*), min({NAMES.get(table, 'id')}) FROM {table} WHERE {sql}").fetchone()
             if n:
                 wrong.append(f"{table}: {what} in {n:,} rows, such as {example}")

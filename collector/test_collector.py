@@ -40,6 +40,34 @@ class Tests(unittest.TestCase):
         self.assertEqual(ranker.score_parts(CFG, 0, "poc", False, 0.1, [], 0)[1], 4)
         self.assertEqual(ranker.score_parts(CFG, 0, "poc", False, 1.0, [], 0)[1], 9)
 
+    def test_a_ready_made_exploit_is_between_public_code_and_attacks(self):
+        points = lambda exploitation, kev, epss: ranker.score_parts(CFG, 0, exploitation, kev, epss, [], 0, True)[1]
+        self.assertEqual(points("poc", False, 0.1), 7)
+        self.assertEqual(points(None, False, None), 7)  # this is data on attacks, so not the middle value
+        self.assertEqual(points("poc", False, 1.0), 9)
+        self.assertEqual(points("poc", True, 0.1), 10)
+
+    def test_metasploit(self):
+        module = lambda name, rank, *references, type="exploit": {
+            "type": type, "rank": rank, "fullname": name, "path": f"/modules/{name}.rb", "references": references}
+        modules = [module("b", 300, "CVE-2026-0001", "URL-https://x/CVE-2026-0009"), module("c", 600, "CVE-2026-0001 "),
+                   module("d", 600, "cve-2026-0001", "CVE-2026-0002"), module("scan", 600, "CVE-2026-0003", type="auxiliary")]
+        db = sqlite3.connect(":memory:")
+        db.executescript(database.SCHEMA)
+        db.executemany("INSERT INTO cves(id,cvss,vendor,product) VALUES(?,0,'','')", [("CVE-2026-0002",), ("CVE-2026-0003",)])
+        answer = json.dumps(dict(enumerate(modules))).encode(), "tag"
+        with mock.patch.object(sources, "fetch_if_changed", return_value=answer):
+            with self.assertRaises(ValueError):  # too few to be the whole list
+                sources.update_metasploit(db, CFG)
+            with mock.patch.object(sources, "MIN_EXPLOITS", 2):
+                sources.update_metasploit(db, CFG)
+        page = "https://github.com/rapid7/metasploit-framework/blob/master/modules/"
+        self.assertEqual(db.execute("SELECT * FROM metasploit ORDER BY id").fetchall(),
+                         [("CVE-2026-0001", "c", page + "c.rb"), ("CVE-2026-0002", "d", page + "d.rb")])
+        ranker.rescore(db, CFG)
+        shares = [round(p * .9, 1) for p, in db.execute("SELECT usage_pts FROM cves ORDER BY id")]  # without user data
+        self.assertEqual(shares, [7, 5])
+
     def test_publicity_fades_and_is_capped(self):
         fresh, old = (ranker.score_parts(CFG, 0, None, False, 0, [("cisa", d, 0, 1)], 0)[2] for d in (0, 6))
         self.assertGreater(fresh, old)
@@ -120,7 +148,7 @@ class Tests(unittest.TestCase):
     def test_settings_without_a_usable_schedule_are_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "settings.json")
-            for change in ({"minute_offsets": {"cve": 0}}, {"cycle_minutes": 0}):
+            for change in ({"minute_offsets": {"cve": 0}}, {"cycle_minutes": 0}, {"usage": {}}):
                 path.write_text(json.dumps({**CFG, **change}))
                 with self.assertRaises(ValueError):
                     collector.load_settings(path)
