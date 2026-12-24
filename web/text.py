@@ -82,6 +82,8 @@ def why(row):
         out.append(f"used in attacks, on the CISA list since {day(row['kev_added'])}")
     elif row["exploitation"] == "active":
         out.append("used in attacks")
+    elif row["exploit"]:
+        out.append("ready-made exploit in Metasploit")
     elif row["exploitation"] == "poc":
         out.append("exploit code is public")
     if (row["epss"] or 0) >= .1 and not exploited(row):
