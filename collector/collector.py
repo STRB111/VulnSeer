@@ -22,11 +22,13 @@ log = logging.getLogger("collector")
 
 
 def load_settings(path):
-    """Read settings.json. Raises ValueError if the schedule in it can't be used."""
+    """Read settings.json. Raises ValueError if it lacks something that a newer version needs, or can't be used."""
     cfg = json.loads(Path(path).read_text())
     missing = [name for name in SOURCES if name not in cfg.get("minute_offsets", {})]
     if missing:
         raise ValueError(f"minute_offsets has no time for {', '.join(missing)}")
+    if "ready_made_exploit" not in cfg.get("usage", {}):
+        raise ValueError("usage has no ready_made_exploit")
     if not cfg.get("cycle_minutes", 0) > 0:
         raise ValueError("cycle_minutes must be more than 0")
     return cfg
