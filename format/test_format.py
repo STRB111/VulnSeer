@@ -37,7 +37,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(check.check_data(path), [])
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("ATTACH ? AS sample", (str(self.data),))
-            for table in ("cves", "kev", "metasploit", "epss", "news", "news_cves"):
+            for table in ("cves", "affected", "kev", "metasploit", "epss", "news", "news_cves"):
                 names = ",".join(r[1] for r in db.execute(f"PRAGMA sample.table_info({table})"))
                 db.execute(f"INSERT INTO main.{table}({names}) SELECT {names} FROM sample.{table}")
             db.execute("UPDATE cves SET score=NULL, severity_pts=NULL")
@@ -122,6 +122,10 @@ class Tests(unittest.TestCase):
                 ("UPDATE state SET value='2' WHERE key='format'", "format must be 1"),
                 ("DELETE FROM state WHERE key='rules'", "rules is missing"),
                 ("UPDATE metasploit SET url='javascript:x'", "metasploit: url doesn't start with https:// in 3 rows"),
+                ("UPDATE affected SET versions='[1]' WHERE cve='CVE-2021-44228'", "versions or unaffected isn't a JSON list of text in 1 rows"),
+                ("UPDATE affected SET unaffected='x'", "versions or unaffected isn't a JSON list"),
+                ("UPDATE affected SET others='maybe'", "others isn't affected"),
+                ("INSERT INTO affected VALUES('CVE-1999-0001',0,'','','','[]','[]',NULL)", "the CVE isn't in cves in 1 rows"),
                 ("ALTER TABLE cves DROP COLUMN title", "no column title"),
                 ("DROP TABLE epss", "no table epss")):
             self.change(sql)
