@@ -1,0 +1,19 @@
+[Unit]
+Description=Vulnerability ranking data collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=vulnrank
+StateDirectory=vulnrank
+ExecStart=/usr/bin/python3 /opt/vulnrank/collector.py --db /var/lib/vulnrank/vulnrank.db run
+Restart=always
+RestartSec=30
+MemoryMax=3G
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

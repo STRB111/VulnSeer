@@ -1,0 +1,21 @@
+[Unit]
+Description=Vulnerability ranking website
+After=network.target vulnrank.service
+
+[Service]
+User=vulnweb
+ExecStart=/usr/bin/python3 /opt/vulnweb/app.py --db /var/lib/vulnrank/vulnrank.db --settings /opt/vulnrank/settings.json --port 8080
+Restart=always
+RestartSec=5
+MemoryMax=1G
+CPUQuota=200%
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
