@@ -1,0 +1,62 @@
+# VulRank on the command line
+
+Requires Python with SQLite 3.43+. Run from the repository folder. `--help` works on every command except those in `format/`.
+
+## Get data
+
+    python3 format/make_sample.py sample.db              # a few real CVEs, offline
+    python3 collector/collector.py --db vulnrank.db once # everything: about 6 minutes, 2 GB
+
+## Search
+
+    python3 filter/filter.py find vulnrank.db                    # highest scores
+    python3 filter/filter.py find vulnrank.db cisco ios          # all words must match
+    python3 filter/filter.py find vulnrank.db cisco or fortinet  # either
+    python3 filter/filter.py find vulnrank.db --show exploited --time 30d
+    python3 filter/filter.py find vulnrank.db --terms products.txt
+
+Output is score, CVE and title:
+
+     90.0  CVE-2021-44228    Apache Log4j2 JNDI features do not protect against attacker controlled LDAP and other JNDI
+
+| Option | Effect |
+| --- | --- |
+| `--show` | `exploited`, `new` (published in the last 7 days), `news`, `unscored` (no severity rating) or `changed` (new, or up 5+ points, in the last day). Repeat it to require several |
+| `--time` | `30d`, `1y` or `all` (default): published, added to CISA's exploited list or in the news within that time |
+| `--terms FILE` | One search per line, any of which may match. `#` starts a comment line |
+| `--limit`, `--offset` | Page through results: 20 by default, 200 at most |
+| `--json` | IDs, the total and score rises, without scores or titles |
+
+Only the IDs, for scripts:
+
+    python3 filter/filter.py find vulnrank.db --show exploited --json | jq -r '.items[].id'
+
+The search index is written to `vulnrank.db.filter.db`. To put it elsewhere, give `--index` before `find`:
+
+    python3 filter/filter.py --index /tmp/index.db find vulnrank.db cisco
+
+## Collect
+
+    python3 collector/collector.py --db vulnrank.db COMMAND
+
+| Command | Effect |
+| --- | --- |
+| `run` | Keep updating, each source every 20 minutes |
+| `once [SOURCE]` | Update one source or all, then exit. Exits with 1 if any failed |
+| `score` | Recalculate scores after a change to `settings.json` |
+| `status` | Last update and last error of each source |
+
+Sources: `cve`, `kev`, `epss`, `hn`, `installs`, `cisa`, `certeu`, `ncsc`. `--settings FILE` uses another settings file.
+
+## Serve the website
+
+    pip install waitress
+    python3 web/app.py --data vulnrank.db --port 8080 --filter "python3 filter/filter.py answer"
+
+It listens on 127.0.0.1 unless `--host` says otherwise. Without `--filter` there is no search or RSS.
+
+## Installed copy
+
+After `install.sh`, the programs are in `/opt` and the data is in `/var/lib/vulnrank`:
+
+    python3 /opt/vulnfilter/filter.py --index ~/vulnrank-index.db find /var/lib/vulnrank/vulnrank.db cisco

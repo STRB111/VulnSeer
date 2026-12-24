@@ -22,7 +22,7 @@ The site is at http://127.0.0.1:8080. The filter also works from the command lin
 
     python3 filter/filter.py find sample.db cisco or fortinet --show exploited
 
-All words must match, and `or` separates alternatives. The website's search box and RSS feeds work the same way.
+All words must match, and `or` separates alternatives. The website's search box and RSS feeds work the same way. All commands and options are in [CLI.md](CLI.md).
 
 To search for a list, such as the products you run, put one search on each line of a text file. CVEs that match any line are found. There is no limit on the number of lines, and lines that start with `#` are skipped:
 
