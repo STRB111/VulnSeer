@@ -53,7 +53,7 @@ When the scoring code changes, raise `FORMULA` in `collector/ranker.py`. Otherwi
       python3 format/check.py data my-data.db
       python3 format/check.py filter "my-filter --option" sample.db
 
-Both descriptions are format 1. If a change would break existing parts, raise the number in `schema.sql`, `check.py` and all three parts.
+Both descriptions are format 1. If a change would break existing parts, raise the number in `schema.sql`, `check.py` and all three parts (`FORMAT` in `collector/database.py`, `filter/index.py` and `web/data.py`).
 
 ## Install on a server
 
@@ -73,10 +73,6 @@ To let other computers reach the website, and to give it search, edit `/opt/vuln
       "filter": ["python3", "/opt/vulnfilter/filter.py", "--index", "/var/lib/vulnweb/filter.db", "answer"]
     }
 
-### Updating from the version before the split
-
-Update all three parts together, and add the settings above, or the site stops answering other computers. The collector removes the old search index from its database when it starts, and "What's changed" starts tracking again. `/opt/vulnrank/search.sql` is no longer used.
-
 ## Sources
 
 CVE List, CISA Known Exploited Vulnerabilities, EPSS, CISA advisories, CERT-EU advisories (CC BY 4.0), UK NCSC (Open Government Licence v3.0) and Hacker News. The number of users is based on WordPress.org, PyPI, Debian popcon and our own estimates in `collector/product_estimates.json`. The page footer carries the credits that CERT-EU and the NCSC require.
@@ -91,9 +87,9 @@ CVE List, CISA Known Exploited Vulnerabilities, EPSS, CISA advisories, CERT-EU a
 
 The last one tests the parts together, and each one without the others.
 
-## Fonts
+## Licence
 
-Inter and Space Grotesk are served from `web/static/` under the licences next to them.
+The code is under the MIT licence, see `LICENSE`. The Inter and Space Grotesk fonts in `web/static/` have their own licences next to them. The CVEs in `format/sample.sql` come from the CVE List, CISA, EPSS and Hacker News, not from this project.
 
 ## Passwords and keys
 
