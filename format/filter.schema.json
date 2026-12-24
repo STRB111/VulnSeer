@@ -11,6 +11,7 @@
       "description": "Only CVEs for which all of these are true. exploited: in the kev table, or exploitation is active. new: published in the last 7 days. news: named in a story from the last 30 days, or settings.publicity.window_days if the data has it. unscored: cvss is NULL. changed: published in the last 24 hours, or the score rose by 5 or more in that time.",
       "items": {"enum": ["exploited", "new", "news", "unscored", "changed"]}
     },
+    "versions": {"type": "string", "description": "The affected versions in one short line, from cves.versions in the data file. Empty if there are none. Optional"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
     "question": {
       "oneOf": [
@@ -55,13 +56,14 @@
             "required": ["id", "new", "rise"],
             "properties": {
               "id": {"$ref": "#/$defs/id"},
+              "versions": {"$ref": "#/$defs/versions"},
               "new": {"type": "boolean", "description": "Published in the last 24 hours"},
               "rise": {"type": "number", "minimum": 0, "description": "Points gained in the last 24 hours. 0 if unknown"}
             }
           }
         }
       },
-      "examples": [{"total": 1, "scored_at": "2026-12-24T02:00:12Z", "rises_since": "2026-12-20T10:00:00Z", "items": [{"id": "CVE-2026-12345", "new": false, "rise": 15.4}]}]
+      "examples": [{"total": 1, "scored_at": "2026-12-24T02:00:12Z", "rises_since": "2026-12-20T10:00:00Z", "items": [{"id": "CVE-2026-12345", "versions": "Widget < 1.31 (and 2 more products)", "new": false, "rise": 15.4}]}]
     },
     "events_answer": {
       "type": "object",
@@ -74,13 +76,14 @@
             "required": ["id", "kind", "at"],
             "properties": {
               "id": {"$ref": "#/$defs/id"},
+              "versions": {"$ref": "#/$defs/versions"},
               "kind": {"enum": ["published", "attacks", "news"], "description": "attacks: reported as used in attacks. news: first named in a recent story, only given when show has news"},
               "at": {"$ref": "#/$defs/time"}
             }
           }
         }
       },
-      "examples": [{"items": [{"id": "CVE-2026-12345", "kind": "published", "at": "2026-12-23T09:15:00Z"}]}]
+      "examples": [{"items": [{"id": "CVE-2026-12345", "versions": "Widget < 1.31 (and 2 more products)", "kind": "published", "at": "2026-12-23T09:15:00Z"}]}]
     },
     "error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "string"}}, "examples": [{"error": "the search index isn't ready yet"}]}
   }
