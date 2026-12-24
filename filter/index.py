@@ -7,45 +7,94 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
 
-FORMAT = "1"
-KEEP_RISES_DAYS = 3
+FORMAT = "1"  # the format of the data file that this filter reads, see format/schema.sql
+KEEP_RISES_DAYS = 3  # searches look back one day; the rest is a margin
+NEWS_DAYS = 30  # how long a story counts as news, if the data file doesn't say
+
+# items    what searches filter and sort on. n is the CVE's row number in the data file
+# news     when stories that name a CVE were published. n is the same as in items
+# rises    the score a CVE had just before it rose, and when that was
+# state    scored_at, rules: copied from the data file at the last update
+#          news_days: how many days a story counts as news
+#          rises_since: when keeping track of rises began
+# words    full-text index, with n as its rowid. It can only be searched, not read back, which keeps it small:
+#          contentless_delete lets rows be removed without their old text, detail='none' leaves out word positions, and
+#          prefix='3' speeds up searches for the start of a word
 TABLES = """
-CREATE TABLE IF NOT EXISTS items(n INTEGER PRIMARY KEY, id TEXT, updated TEXT, score REAL, published TEXT, active TEXT, unscored INTEGER, exploited INTEGER, kev_added TEXT);
+CREATE TABLE IF NOT EXISTS items(
+  n INTEGER PRIMARY KEY, id TEXT, updated TEXT, score REAL, published TEXT, active TEXT,
+  unscored INTEGER, exploited INTEGER, kev_added TEXT);
 CREATE INDEX IF NOT EXISTS items_score ON items(score DESC);
 CREATE INDEX IF NOT EXISTS items_id ON items(id);
 CREATE TABLE IF NOT EXISTS news(n INTEGER, published TEXT);
 CREATE TABLE IF NOT EXISTS rises(id TEXT, at TEXT, score REAL, PRIMARY KEY(id, at)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, value TEXT);
-CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(id, title, vendor, product, description, content='', contentless_delete=1, detail='none', prefix='3');
+CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(
+  id, title, vendor, product, description, content='', contentless_delete=1, detail='none', prefix='3');
 """
-# What each CVE looks like now. n is its row in the data file, which also decides the order of equal scores.
-FRESH = """CREATE TEMP TABLE fresh AS SELECT c.rowid n, c.id, c.updated, c.score, coalesce(c.published,'') published,
+
+# What each CVE looks like now, in the shape of items. n also decides the order of equal scores. active is the last day
+# on which the CVE was published, confirmed as used in attacks, or named in a story.
+FRESH = """
+CREATE TEMP TABLE fresh AS
+SELECT c.rowid n, c.id, c.updated, c.score, coalesce(c.published,'') published,
   max(substr(coalesce(c.published,''),1,10), coalesce(k.added,''), substr(coalesce(s.latest,''),1,10)) active,
   c.cvss IS NULL unscored, (c.exploitation IS 'active' OR k.id IS NOT NULL) exploited, k.added kev_added
-  FROM data.cves c LEFT JOIN data.kev k ON k.id=c.id
-  LEFT JOIN (SELECT m.cve, max(s.published) latest FROM data.news_cves m JOIN data.news s USING(source,key) GROUP BY m.cve) s ON s.cve=c.id"""
-COLUMNS = ("updated", "score", "published", "active", "unscored", "exploited", "kev_added")
+FROM data.cves c
+LEFT JOIN data.kev k ON k.id=c.id
+LEFT JOIN (SELECT m.cve, max(s.published) latest FROM data.news_cves m JOIN data.news s USING(source,key)
+           GROUP BY m.cve) s ON s.cve=c.id"""
+COLUMNS = ("updated", "score", "published", "active", "unscored", "exploited", "kev_added")  # items, without n and id
 
 
 def read_only(path):
-    """Address of a data file that is only read. While nothing has it open its WAL files are gone, and we may not be allowed to create them."""
+    """The address that opens a data file for reading only.
+
+    A file in WAL mode needs its -wal file, which is gone while no program has the data file open, and we may not be
+    allowed to create it. Nobody is writing then, so "immutable" can tell SQLite to do without. A file in another mode
+    is opened normally, because only SQLite's locks show whether somebody is writing to it.
+    """
     path = Path(path).resolve()
-    idle = not Path(f"{path}-wal").exists()
+    with open(path, "rb") as file:
+        file.seek(18)  # this byte of the SQLite file header is 2 in WAL mode
+        wal_mode = file.read(1) == b"\x02"
+    idle = wal_mode and not Path(f"{path}-wal").exists()
     return f"file:{quote(str(path))}?mode=ro{'&immutable=1' if idle else ''}"
 
 
 def state(db, schema="main"):
+    """The state table as a dictionary. The schema "data" means the data file, while it is attached."""
     return dict(db.execute(f"SELECT key,value FROM {schema}.state").fetchall())
 
 
+def news_days(settings):
+    """How many days a story counts as news, from the data file's settings, which can be missing or have any shape."""
+    try:
+        days = float(json.loads(settings)["publicity"]["window_days"])
+    except (TypeError, ValueError, LookupError):
+        return NEWS_DAYS
+    return days if 0 < days < 36500 else NEWS_DAYS
+
+
 def open_index(path):
-    db = sqlite3.connect(path, timeout=60, uri=True, isolation_level=None)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA journal_mode=WAL")
-    db.execute("PRAGMA synchronous=NORMAL")
-    db.execute("PRAGMA temp_store=MEMORY")
-    db.executescript(TABLES)
-    return db
+    """Open the index, and create it if it isn't there yet."""
+    if sqlite3.sqlite_version_info < (3, 43):
+        raise sqlite3.NotSupportedError(f"this needs SQLite 3.43 or newer, but Python has {sqlite3.sqlite_version}")
+    db = None
+    try:
+        # uri=True lets sync attach the data file by its address. isolation_level=None leaves transactions to us.
+        db = sqlite3.connect(path, timeout=60, uri=True, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA journal_mode=WAL")  # searches keep working during an update
+        db.execute("PRAGMA synchronous=NORMAL")
+        db.execute("PRAGMA temp_store=MEMORY")
+        db.executescript(TABLES)
+        return db
+    except sqlite3.Error as err:
+        if db:
+            db.close()
+        message = f"can't use the search index {path} (--index can put it elsewhere): {err}"
+        raise sqlite3.OperationalError(message) from err
 
 
 def sync(data, index):
@@ -54,17 +103,19 @@ def sync(data, index):
         raise FileNotFoundError(f"there is no data file at {data}")
     with closing(open_index(index)) as db:
         db.execute("ATTACH ? AS data", (read_only(data),))
-        db.execute("BEGIN IMMEDIATE")
+        db.execute("BEGIN IMMEDIATE")  # one update at a time, and searches see all of it or nothing
         try:
             changed = bring_up_to_date(db)
             db.execute("COMMIT")
         except BaseException:
-            db.execute("ROLLBACK")
+            if db.in_transaction:  # SQLite has already undone it after some errors, such as a full disk
+                db.execute("ROLLBACK")
             raise
         return changed
 
 
 def bring_up_to_date(db):
+    """The work of sync, inside its transaction. Most CVEs are the same as last time, so only differences are written."""
     new, old = state(db, "data"), state(db)
     if new.get("format") != FORMAT:
         raise ValueError(f"the data file has format {new.get('format')}, but this filter reads format {FORMAT}")
@@ -72,26 +123,45 @@ def bring_up_to_date(db):
         return False
     db.execute(FRESH)
     db.execute("CREATE UNIQUE INDEX temp.fresh_n ON fresh(n)")
-    db.execute("""CREATE TEMP TABLE gone AS SELECT n FROM items i WHERE NOT EXISTS(SELECT 1 FROM fresh f WHERE f.n=i.n AND f.id=i.id)""")
+
+    # Remove CVEs that are gone, and those whose row number now belongs to another CVE
+    db.execute("""CREATE TEMP TABLE gone AS
+        SELECT n FROM items i WHERE NOT EXISTS(SELECT 1 FROM fresh f WHERE f.n=i.n AND f.id=i.id)""")
     db.execute("DELETE FROM words WHERE rowid IN (SELECT n FROM gone)")
     db.execute("DELETE FROM items WHERE n IN (SELECT n FROM gone)")
-    # Remember the score from before each rise of a point or more, unless the scores moved because the scoring changed.
+
+    # Remember the score from before each rise of a point or more. If the way of scoring changed, the scores moved
+    # because of that and not because of the CVEs, so start over. This has to come before items gets the new scores.
     if "rules" in old and new.get("rules") == old["rules"]:
-        db.execute("INSERT OR IGNORE INTO rises SELECT i.id, ?, i.score FROM items i JOIN fresh f USING(n) WHERE f.score-i.score>=1", (new["scored_at"],))
-        db.execute("DELETE FROM rises WHERE at<strftime('%Y-%m-%dT%H:%M:%SZ', ?, ?)", (new["scored_at"], f"-{KEEP_RISES_DAYS} days"))
+        db.execute("""INSERT OR IGNORE INTO rises
+            SELECT i.id, ?, i.score FROM items i JOIN fresh f USING(n) WHERE f.score-i.score>=1""", (new["scored_at"],))
+        db.execute("DELETE FROM rises WHERE at<strftime('%Y-%m-%dT%H:%M:%SZ', ?, ?)",
+                   (new["scored_at"], f"-{KEEP_RISES_DAYS} days"))
     else:
         db.execute("DELETE FROM rises")
         db.execute("INSERT OR REPLACE INTO state VALUES('rises_since',?)", (new["scored_at"],))
-    db.execute("CREATE TEMP TABLE reworded AS SELECT f.n FROM fresh f LEFT JOIN items i USING(n) WHERE i.n IS NULL OR i.updated IS NOT f.updated")
+
+    # Index the words of CVEs that are new or have been edited. This is the slow part, so it relies on "updated"
+    db.execute("""CREATE TEMP TABLE reworded AS
+        SELECT f.n FROM fresh f LEFT JOIN items i USING(n) WHERE i.n IS NULL OR i.updated IS NOT f.updated""")
     db.execute("DELETE FROM words WHERE rowid IN (SELECT n FROM reworded)")
     db.execute("""INSERT INTO words(rowid,id,title,vendor,product,description)
-        SELECT c.rowid,c.id,c.title,c.vendor,c.product,c.description FROM reworded r JOIN data.cves c ON c.rowid=r.n ORDER BY r.n""")
+        SELECT c.rowid,c.id,c.title,c.vendor,c.product,c.description
+        FROM reworded r JOIN data.cves c ON c.rowid=r.n ORDER BY r.n""")
+
+    # Write the items that differ
     names = ",".join(COLUMNS)
+    same = " AND ".join(f"i.{c} IS f.{c}" for c in COLUMNS)
+    replace = ",".join(f"{c}=excluded.{c}" for c in COLUMNS)
     db.execute(f"""INSERT INTO items(n,id,{names}) SELECT n,id,{names} FROM fresh f
-        WHERE NOT EXISTS(SELECT 1 FROM items i WHERE i.n=f.n AND {' AND '.join(f'i.{c} IS f.{c}' for c in COLUMNS)})
-        ON CONFLICT(n) DO UPDATE SET {','.join(f'{c}=excluded.{c}' for c in COLUMNS)}""")
+        WHERE NOT EXISTS(SELECT 1 FROM items i WHERE i.n=f.n AND {same})
+        ON CONFLICT(n) DO UPDATE SET {replace}""")
+
+    # There are few stories, so those are simply copied again
     db.execute("DELETE FROM news")
-    db.execute("INSERT INTO news SELECT c.rowid, s.published FROM data.news_cves m JOIN data.news s USING(source,key) JOIN data.cves c ON c.id=m.cve")
-    days = json.loads(new.get("settings") or "{}").get("publicity", {}).get("window_days", 30)
-    db.executemany("INSERT OR REPLACE INTO state VALUES(?,?)", [("scored_at", new["scored_at"]), ("rules", new.get("rules")), ("news_days", str(days))])
+    db.execute("""INSERT INTO news SELECT c.rowid, s.published
+        FROM data.news_cves m JOIN data.news s USING(source,key) JOIN data.cves c ON c.id=m.cve""")
+    db.executemany("INSERT OR REPLACE INTO state VALUES(?,?)", [
+        ("scored_at", new["scored_at"]), ("rules", new.get("rules")),
+        ("news_days", str(news_days(new.get("settings"))))])
     return True

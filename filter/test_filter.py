@@ -1,7 +1,9 @@
+"""Tests the index, the answers and the command line. Run with: python3 -m unittest test_filter"""
 import datetime as dt, json, sqlite3, subprocess, sys, tempfile, unittest
 from contextlib import closing
 from pathlib import Path
-from index import open_index, sync
+
+from index import open_index, read_only, sync
 from search import answer
 
 SCHEMA = (Path(__file__).parent.parent / "format/schema.sql").read_text()
@@ -19,7 +21,8 @@ class Tests(unittest.TestCase):
         with closing(sqlite3.connect(self.data)) as db, db:
             db.executescript(SCHEMA)
             db.execute("INSERT INTO state VALUES('format','1')")
-            db.executemany("INSERT INTO cves(id,title,vendor,product,description,published,updated,cvss,score) VALUES(?,?,?,?,?,?,?,?,?)", [
+            columns = "id,title,vendor,product,description,published,updated,cvss,score"
+            db.executemany(f"INSERT INTO cves({columns}) VALUES(?,?,?,?,?,?,?,?,?)", [
                 ("CVE-2026-10001", "Script flaw", "Acme", "Widget", "", ago(hours=1), "1", 9.8, 68.6),
                 ("CVE-2026-10002", "", "Acme", "Widget", "Overflow in gizmo parser", ago(hours=2), "1", None, 35),
                 ("CVE-2010-10003", "Old flaw", "Acme", "Widget", "", "2010-01-01T00:00:00Z", "1", 10, 70)])
@@ -34,7 +37,8 @@ class Tests(unittest.TestCase):
         with closing(sqlite3.connect(self.data)) as db, db:
             for sql in changes:
                 db.execute(sql)
-            db.executemany("INSERT OR REPLACE INTO state VALUES(?,?)", [("scored_at", ago(minutes=30 - self.scorings)), ("rules", rules)])
+            db.executemany("INSERT OR REPLACE INTO state VALUES(?,?)",
+                           [("scored_at", ago(minutes=30 - self.scorings)), ("rules", rules)])
         self.assertTrue(sync(self.data, self.index))
         self.assertFalse(sync(self.data, self.index))
 
@@ -56,7 +60,8 @@ class Tests(unittest.TestCase):
 
     def test_filters(self):
         self.assertEqual(self.ids(time="30d"), ["1", "2"])
-        for show, found in (("exploited", ["3"]), ("new", ["1", "2"]), ("news", ["1"]), ("unscored", ["2"]), ("changed", ["1", "2"])):
+        for show, found in (("exploited", ["3"]), ("new", ["1", "2"]), ("news", ["1"]), ("unscored", ["2"]),
+                            ("changed", ["1", "2"])):
             self.assertEqual(self.ids(show=[show]), found, show)
         self.assertEqual(self.ids(show=["new", "unscored"]), ["2"])
         self.assertEqual(self.ids(show=["exploited"], time="30d"), [])
@@ -69,10 +74,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(events(q="!"), [])
 
     def test_index_follows_the_data_file(self):
-        self.score("UPDATE cves SET title='Zebra', updated='2' WHERE id='CVE-2010-10003'", "DELETE FROM cves WHERE id='CVE-2026-10001'",
-                   "INSERT INTO cves(id,title,published,updated,score) VALUES('CVE-2026-10004','Newcomer','2026-01-01T00:00:00Z','1',1)", "DELETE FROM kev")
+        self.score("UPDATE cves SET title='Zebra', updated='2' WHERE id='CVE-2010-10003'",
+                   "DELETE FROM cves WHERE id='CVE-2026-10001'",
+                   """INSERT INTO cves(id,title,published,updated,score)
+                      VALUES('CVE-2026-10004','Newcomer','2026-01-01T00:00:00Z','1',1)""",
+                   "DELETE FROM kev")
         self.assertEqual(self.ids(), ["3", "2", "4"])
-        self.assertEqual((self.ids(q="zebra"), self.ids(q="old"), self.ids(q="script"), self.ids(q="newcomer")), (["3"], [], [], ["4"]))
+        for q, found in (("zebra", ["3"]), ("old", []), ("script", []), ("newcomer", ["4"])):
+            self.assertEqual(self.ids(q=q), found, q)
         self.assertEqual((self.ids(show=["exploited"]), self.ids(show=["news"])), ([], []))
 
     def test_a_row_that_gets_another_cve(self):
@@ -93,8 +102,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(rise(), 2)
 
     def test_questions_that_make_no_sense(self):
-        for question in ([], {}, {"ask": "x"}, {"ask": "search", "time": "2d"}, {"ask": "search", "show": "new"}, {"ask": "search", "show": [["new"]]}, {"ask": "search", "limit": 0},
-                         {"ask": "search", "limit": True}, {"ask": "search", "q": 1}, {"ask": "search", "sort": "x"}, {"ask": "events", "offset": 1}):
+        search = {"ask": "search"}
+        for question in ([], {}, {"ask": "x"}, {"ask": []}, {**search, "time": "2d"}, {**search, "time": []},
+                         {**search, "show": "new"}, {**search, "show": [["new"]]}, {**search, "limit": 0},
+                         {**search, "limit": True}, {**search, "q": 1}, {**search, "sort": "x"},
+                         {"ask": "events", "offset": 1}):
             with closing(open_index(self.index)) as db, self.assertRaises(ValueError, msg=question):
                 answer(db, question)
 
@@ -104,14 +116,56 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "format 2"):
             sync(self.data, self.index)
 
-    def test_command_line(self):
-        run = lambda *args, **more: subprocess.run([sys.executable, str(Path(__file__).with_name("filter.py")), "--index", str(self.index), *args], capture_output=True, text=True, timeout=30, **more)
-        found = run("find", str(self.data), "acme", "--show", "exploited")
+    def test_every_word_must_match(self):
+        self.assertEqual(self.ids(q="cve 2026 10002 acme widget overflow in gizmo parser"), ["2"])
+        self.assertEqual(self.ids(q="cve 2026 10002 acme widget overflow in gizmo nonsense"), [])
+
+    def test_settings_can_have_any_shape(self):
+        for settings, found in (("[]", ["1"]), ('{"publicity": 7}', ["1"]), ("not JSON", ["1"]),
+                                ('{"publicity": {"window_days": 7.5}}', ["1"]),
+                                ('{"publicity": {"window_days": 1e999}}', ["1"])):
+            self.score(f"INSERT OR REPLACE INTO state VALUES('settings','{settings}')")
+            self.assertEqual(self.ids(show=["news"]), found, settings)
+        self.score(f"UPDATE news SET published='{ago(days=10)}'")
+        self.assertEqual(self.ids(show=["news"]), ["1"])
+        self.score("""INSERT OR REPLACE INTO state VALUES('settings','{"publicity": {"window_days": 7.5}}')""")
+        self.assertEqual(self.ids(show=["news"]), [])
+
+    def test_locks_are_skipped_only_when_nobody_can_be_writing(self):
+        self.assertNotIn("immutable", read_only(self.data))  # not in WAL mode, so a missing -wal file says nothing
+        with closing(sqlite3.connect(self.data)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE extra(x)")
+            self.assertNotIn("immutable", read_only(self.data))
+        self.assertIn("immutable", read_only(self.data))
+
+    def run_filter(self, *args, **more):
+        command = [sys.executable, str(Path(__file__).with_name("filter.py")), "--index", str(self.index), *args]
+        return subprocess.run(command, capture_output=True, text=True, timeout=30, **more)
+
+    def test_find(self):
+        found = self.run_filter("find", str(self.data), "acme", "--show", "exploited")
         self.assertRegex(found.stdout, r"^ 70\.0  CVE-2010-10003 +Old flaw\n$")
-        self.assertEqual(json.loads(run("find", str(self.data), "--json").stdout)["total"], 3)
-        self.assertIn("no data file", run("find", "/nowhere.db").stderr)
-        lines = run("answer", str(self.data), input='{"ask":"search","q":"old"}\nnonsense\n{"ask":"events"}\n').stdout.splitlines()
-        self.assertEqual([next(iter(set(json.loads(line)) & {"total", "error", "items"} - {"items"}), "items") for line in lines], ["total", "error", "items"])
+        self.assertEqual(json.loads(self.run_filter("find", str(self.data), "--json").stdout)["total"], 3)
+        self.score("UPDATE cves SET title=NULL")
+        lines = self.run_filter("find", str(self.data)).stdout.splitlines()
+        self.assertRegex(lines[0], "Old$")  # the name in the kev table
+        self.assertRegex(lines[2], "Overflow in gizmo parser$")
+
+    def test_problems_are_explained(self):
+        self.assertIn("no data file", self.run_filter("find", "/nowhere.db").stderr)
+        self.index = "/nowhere/index.db"
+        for command in ("find", "answer"):
+            said = self.run_filter(command, str(self.data), input="").stderr
+            self.assertIn("filter: can't use the search index /nowhere/index.db", said)
+            self.assertNotIn("Traceback", said)
+
+    def test_every_line_gets_an_answer(self):
+        questions = '{"ask":"search","q":"old"}\nnonsense\n{"ask":"events"}\n'
+        lines = self.run_filter("answer", str(self.data), input=questions).stdout.splitlines()
+        answers = [json.loads(line) for line in lines]
+        self.assertEqual([answers[0]["total"], list(answers[1]), "total" in answers[2]], [1, ["error"], False])
+        self.assertEqual(len(answers[2]["items"]), 4)
 
 
 if __name__ == "__main__":
