@@ -11,12 +11,15 @@ FORMAT = "1"  # raise this when a change to the tables would break a filter or w
 #   pages     advisories that were already read today
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cves(
-  id TEXT PRIMARY KEY, title TEXT, vendor TEXT, product TEXT, description TEXT,
+  id TEXT PRIMARY KEY, title TEXT, vendor TEXT, product TEXT, description TEXT, versions TEXT,
   published TEXT, updated TEXT, cvss REAL, cvss_version TEXT, cvss_by TEXT,
   exploitation TEXT, automatable TEXT, ecosystem TEXT, package TEXT,
   score REAL, severity_pts REAL, usage_pts REAL, publicity_pts REAL,
   prevalence_pts REAL, prevalence_note TEXT);
 CREATE INDEX IF NOT EXISTS cves_score ON cves(score DESC);
+CREATE TABLE IF NOT EXISTS affected(
+  cve TEXT, n INTEGER, vendor TEXT, product TEXT, package TEXT, versions TEXT, unaffected TEXT, others TEXT,
+  PRIMARY KEY(cve, n)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS kev(
   id TEXT PRIMARY KEY, name TEXT, added TEXT, due TEXT, ransomware TEXT, action TEXT);
 CREATE TABLE IF NOT EXISTS metasploit(id TEXT PRIMARY KEY, name TEXT, url TEXT);
@@ -63,7 +66,13 @@ def open_db(path):
 
 
 def upgrade(db):
-    """Bring a database from before the split up to date. The search index and score jumps now belong to the filter."""
+    """Bring a database from an earlier version of this program up to date."""
+    if "versions" not in {r[1] for r in db.execute("PRAGMA table_info(cves)")}:
+        with db:
+            db.execute("ALTER TABLE cves ADD COLUMN versions TEXT")
+            # Without this, the next update loads every CVE again, which also gets the versions of the older ones
+            db.execute("DELETE FROM state WHERE key='cve_cursor'")
+    # From before the split into components. The search index and score jumps now belong to the filter.
     if "title" in {r[1] for r in db.execute("PRAGMA table_info(sources)")}:
         return
     with db:

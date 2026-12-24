@@ -31,6 +31,11 @@ MISTAKES = [
     ("cves", "exploitation isn't active, poc, none or NULL", "exploitation NOT IN ('active','poc','none')"),
     ("cves", "automatable isn't yes, no or NULL", "automatable NOT IN ('yes','no')"),
     ("cves", "published is missing", "published IS NULL OR published=''"),
+    ("affected", "versions or unaffected isn't a JSON list of text",
+     " OR ".join(f"CASE WHEN json_valid({c}) THEN json_type({c})!='array' OR EXISTS(SELECT 1 FROM json_each({c}) WHERE type!='text') ELSE 1 END"
+                 for c in ("versions", "unaffected"))),
+    ("affected", "others isn't affected, unaffected or NULL", "others NOT IN ('affected','unaffected')"),
+    ("affected", "the CVE isn't in cves", "NOT EXISTS(SELECT 1 FROM cves c WHERE c.id=affected.cve)"),
     ("epss", "probability or percentile isn't from 0 to 1",
      "coalesce(probability,-1) NOT BETWEEN 0 AND 1 OR coalesce(percentile,-1) NOT BETWEEN 0 AND 1"),
     ("news", "url doesn't start with https://", "url IS NULL OR url NOT LIKE 'https://%'"),
@@ -39,7 +44,7 @@ MISTAKES = [
      "NOT EXISTS(SELECT 1 FROM news n WHERE n.source=news_cves.source AND n.key=news_cves.key)"),
     *[(table, f"{column} isn't a time or date", NOT_A_TIME.format(column)) for table, column in TIME_COLUMNS]]
 # The column that names a row, to give an example. Tables not listed here have an id.
-NAMES = {"news": "key", "news_cves": "cve", "sources": "name"}
+NAMES = {"affected": "cve", "news": "key", "news_cves": "cve", "sources": "name"}
 
 
 def read_only(path):

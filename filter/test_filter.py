@@ -160,12 +160,27 @@ class Tests(unittest.TestCase):
 
     def test_find(self):
         found = self.run_filter("find", str(self.data), "acme", "--show", "exploited")
-        self.assertRegex(found.stdout, r"^ 70\.0  CVE-2010-10003 +Old flaw\n$")
+        self.assertRegex(found.stdout, r"^ 70\.0  CVE-2010-10003 +Old flaw\n +Affects: versions not given\n$")
         self.assertEqual(json.loads(self.run_filter("find", str(self.data), "--json").stdout)["total"], 3)
         self.score("UPDATE cves SET title=NULL")
         lines = self.run_filter("find", str(self.data)).stdout.splitlines()
         self.assertRegex(lines[0], "Old$")  # the name in the kev table
-        self.assertRegex(lines[2], "Overflow in gizmo parser$")
+        self.assertRegex(lines[4], "Overflow in gizmo parser$")
+
+    def test_versions(self):
+        with closing(sqlite3.connect(self.data)) as db, db:
+            db.execute("UPDATE cves SET versions=? WHERE id='CVE-2010-10003'", ("Widget < 2\x1b[31m (and 1 more product)",))
+            db.executemany("INSERT INTO affected VALUES('CVE-2010-10003',?,'Acme',?,'',?,?,?)", [
+                (1, "Gadget", '["1.0"]', "[]", None), (0, "Widget", '["< 2"]', '["2"]', "unaffected")])
+        self.assertIn("Affects: Widget < 2[31m (and 1 more product)\n", self.run_filter("find", str(self.data), "old").stdout)
+        item = json.loads(self.run_filter("find", str(self.data), "old", "--json").stdout)["items"][0]
+        self.assertEqual([p["product"] for p in item["affected"]], ["Widget", "Gadget"])
+        self.assertEqual(item["affected"][0], {"vendor": "Acme", "product": "Widget", "package": "", "versions": ["< 2"],
+                                               "unaffected": ["2"], "others": "unaffected"})
+        questions = '{"ask":"search"}\n{"ask":"events","q":"old"}\n'
+        found, events = map(json.loads, self.run_filter("answer", str(self.data), input=questions).stdout.splitlines())
+        self.assertEqual([i["versions"][:10] for i in found["items"]], ["Widget < 2", "", ""])
+        self.assertEqual({i["versions"][:10] for i in events["items"]}, {"Widget < 2"})
 
     def test_terms_from_a_file(self):
         file = Path(self.index.parent, "terms.txt")

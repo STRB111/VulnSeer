@@ -4,7 +4,7 @@ import email.utils, re
 from data import news_days, rows_by_id, settings
 from layout import SITE
 from list_page import CHANGED, FILTERS, feed_url, list_url, read_search
-from text import UTC, e, name_of, parse_time, why
+from text import UTC, affects, e, name_of, parse_time, why
 
 FEED_ITEMS = 200
 
@@ -23,7 +23,8 @@ def feed_item(base, row, kind, at):
     lead = {"attacks": "Used in attacks: ", "news": "In the news: "}.get(kind, "")
     title = f"{lead}{row['id']}: {name_of(row)}"
     description = " ".join((row["description"] or "").split())[:1000]
-    text = f"Scored {row['score'] or 0:.0f} out of 100. {why(row)}. {description}"
+    versions = f"{affects(row)}. " if affects(row) else ""
+    text = f"Scored {row['score'] or 0:.0f} out of 100. {why(row)}. {versions}{description}"
     # The guid never changes, so a reader shows each event once even when the score moves.
     return f"""<item><title>{xml(title)}</title><link>{xml(base)}/cve/{xml(row['id'])}</link>
 <guid isPermaLink="false">{xml(row['id'])}-{xml(kind)}</guid><pubDate>{date}</pubDate>
