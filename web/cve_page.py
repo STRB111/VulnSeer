@@ -19,7 +19,7 @@ def about_severity(r, cfg):
 
 
 def about_attacks(r, cfg):
-    if r["epss"] is None and r["exploitation"] is None and not r["kev_added"]:
+    if r["epss"] is None and r["exploitation"] is None and not r["kev_added"] and not r["exploit"]:
         return "We have no data on attacks yet, " + ("so it gets a middle score for now." if no_data_share(cfg) else "so it earns no points here.")
     if r["kev_added"]:
         text = f"CISA has confirmed attacks and listed it on {day(r['kev_added'])}."
@@ -28,6 +28,8 @@ def about_attacks(r, cfg):
     else:
         text = {"active": "CISA has confirmed attacks.", "poc": "Exploit code is public.",
                 "none": "CISA found no sign of attacks when it checked."}.get(r["exploitation"], "CISA hasn't assessed this one.")
+    if r["exploit"]:
+        text += " Metasploit, a widely used testing tool, has a ready-made exploit."
     if r["automatable"] == "yes":
         text += " Attacks can be automated."
     if r["epss"] is None:
@@ -105,6 +107,9 @@ def cve_page(site, db, cve):
     details = {"Vendor": known(r["vendor"]), "Product": known(r["product"]),
                "Published": day(r["published"]), "Record updated": day(r["updated"])}
     facts = "".join(f"<dt>{name}</dt><dd>{e(value)}</dd>" for name, value in details.items() if value)
+    exploit = ""
+    if (r["exploit_url"] or "").startswith("https://"):
+        exploit = f'\n<li><a href="{e(r["exploit_url"])}" rel="noopener nofollow">Metasploit module</a></li>'
     rank = site.data.rank(db, r["score"]) or 0
     body = f"""<p class="back"><a href="/">All vulnerabilities</a></p>
 <div class="hero"><div><p class="id">{e(cve)}</p><h1>{e(title)}</h1></div>
@@ -114,6 +119,6 @@ def cve_page(site, db, cve):
 {in_the_news(db, cve)}</div>
 <aside><h2>Details</h2><dl class="facts">{facts}</dl><h2>Look it up</h2><ul class="links">
 <li><a href="{e(record)}" rel="noopener">Official CVE record</a></li>
-<li><a href="https://nvd.nist.gov/vuln/detail/{e(cve)}" rel="noopener">US National Vulnerability Database</a></li>
+<li><a href="https://nvd.nist.gov/vuln/detail/{e(cve)}" rel="noopener">US National Vulnerability Database</a></li>{exploit}
 </ul></aside></div>"""
     return ok(layout(f"{cve}: {title}", body, description=" ".join((r["description"] or title).split())))
