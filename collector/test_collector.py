@@ -277,6 +277,9 @@ class Tests(unittest.TestCase):
         nothing = [product("n/a", ("n/a", "affected"))]
         self.assertEqual((read(nothing), read(), versions.summary([])), ([], [], ""))
         self.assertEqual(versions.summary(read(nothing, [product("X", ("1", "affected"))])), "X 1")
+        windows = read([product("Windows 10 Version 1903", ("unspecified", "affected")), product("Windows Server", ("n/a", "affected"))])
+        self.assertEqual(versions.summary(windows), "Windows 10 Version 1903, versions not given (and 1 more product)")
+        self.assertEqual(read([product("Red Hat Enterprise Linux 6", defaultStatus="unaffected")]), [])
         # Repeats are joined, and long lists are cut in the summary only
         many = read([product("X", *((f"{n}.0", "affected") for n in range(100))), product("X", ("0.0", "affected")), product("Y", ("1", "affected"))])
         self.assertEqual([len(row[3]) for row in many], [100, 1])
