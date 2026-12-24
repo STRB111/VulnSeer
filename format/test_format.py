@@ -128,6 +128,18 @@ class Tests(unittest.TestCase):
                 ("print('[]', flush=True)", "isn't an object")):
             program.write_text(f"import sys\nfor line in sys.stdin:\n    {body}\n")
             self.assertIn(says, "\n".join(check.check_filter([sys.executable, str(program)], self.data)))
+        # A filter that doesn't know "or": the real one, but it never gets to see the word
+        program.write_text(f"""import subprocess, sys
+real = subprocess.Popen([sys.executable, {str(ROOT / 'filter/filter.py')!r}, "answer", sys.argv[1]], stdin=subprocess.PIPE, text=True)
+for line in sys.stdin:
+    real.stdin.write(line.replace(" or ", " "))
+    real.stdin.flush()
+real.stdin.close()
+real.wait()
+""")
+        wrong = check.check_filter([sys.executable, str(program)], self.data)
+        self.assertEqual(len(wrong), 1, wrong)
+        self.assertIn("doesn't find both", wrong[0])
 
 
 if __name__ == "__main__":

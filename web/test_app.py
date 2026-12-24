@@ -126,6 +126,13 @@ class Tests(unittest.TestCase):
         self.filter.found = []
         self.assertIn("Nothing matches", self.get("/", "q=x")[1])
 
+    def test_search_for_alternatives(self):
+        self.assertIn('href="/?q=cisco+or+fortinet+or+citrix"', self.get("/")[1])
+        numbers = " or ".join(f"CVE-2026-{n}" for n in range(10001, 10010))
+        html = self.get("/", "q=" + numbers.replace(" ", "+"))[1]
+        self.assertEqual(self.filter.asked[-1][1]["q"], numbers)  # not cut short
+        self.assertIn('href="/feed?q=' + numbers.replace(" ", "+"), html)
+
     def test_real_filter_program(self):
         f = self.filter_program('{"path": sys.argv[-1], **q}')
         path = str(self.path.resolve())

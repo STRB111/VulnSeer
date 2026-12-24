@@ -58,6 +58,21 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.ids(limit=1, offset=1), ["1"])
         self.assertEqual(self.ask(limit=1)["total"], 3)
 
+    def test_or(self):
+        for q, found in (("old or gizmo", ["3", "2"]), ("OLD OR script OR gizmo", ["3", "1", "2"]),
+                         ("acme gizmo or widget script", ["1", "2"]),  # all words of an alternative must match
+                         ("cve-2026-10001 or cve-2010-10003", ["3", "1"]), ("nothing or old", ["3"]),
+                         ("or old or or !", ["3"]), ("or", []), ("gizmo-or-old", [])):
+            self.assertEqual(self.ids(q=q), found, q)
+        self.assertEqual(self.ids(q="old or gizmo", show=["unscored"]), ["2"])
+        events = self.ask("events", q="script or gizmo")["items"]
+        self.assertEqual([i["id"][-1] for i in events], ["1", "2"])
+
+    def test_too_many_words(self):
+        self.assertEqual(self.ids(q=" or ".join(["x"] * 99 + ["old"])), ["3"])
+        with self.assertRaisesRegex(ValueError, "up to 100 words"):
+            self.ids(q="old " + "x or " * 100)
+
     def test_filters(self):
         self.assertEqual(self.ids(time="30d"), ["1", "2"])
         for show, found in (("exploited", ["3"]), ("new", ["1", "2"]), ("news", ["1"]), ("unscored", ["2"]),
@@ -151,6 +166,24 @@ class Tests(unittest.TestCase):
         lines = self.run_filter("find", str(self.data)).stdout.splitlines()
         self.assertRegex(lines[0], "Old$")  # the name in the kev table
         self.assertRegex(lines[2], "Overflow in gizmo parser$")
+
+    def test_terms_from_a_file(self):
+        file = Path(self.index.parent, "terms.txt")
+
+        def find(text, *more):
+            file.write_text(text, encoding="utf-8-sig")
+            found = self.run_filter("find", str(self.data), *more, "--terms", str(file), "--json")
+            return [i["id"][-1] for i in json.loads(found.stdout)["items"]] if found.stdout else found.stderr
+
+        self.assertEqual(find("# what we run\r\nold\r\n\r\nacme gizmo\r\n"), ["3", "2"])
+        self.assertEqual(find("old\ngizmo", "overflow"), ["2"])  # words narrow it down further
+        self.assertEqual(find("old\ngizmo", "--show", "exploited"), ["3"])
+        self.assertEqual(find("absent\n" * 5000 + "script"), ["1"])  # no term is left out, however many there are
+        self.assertEqual(find("absent"), [])
+        self.assertIn("line 2 of", find("old\n!!!"))
+        self.assertIn("no search terms", find("# nothing\n"))
+        file.unlink()
+        self.assertIn("No such file", self.run_filter("find", str(self.data), "--terms", str(file)).stderr)
 
     def test_problems_are_explained(self):
         self.assertIn("no data file", self.run_filter("find", "/nowhere.db").stderr)

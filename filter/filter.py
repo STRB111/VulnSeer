@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Finds vulnerabilities in a ranked data file. Works on this computer only and never uses the network.
 
-  filter.py find DATA [WORDS...] [--time 30d] [--show exploited] [--limit 20] [--json]
-                          print the matches, highest score first
+  filter.py find DATA [WORDS...] [--time 30d] [--show exploited] [--terms FILE] [--limit 20] [--json]
+                          print the matches, highest score first. All words must match, and "or" separates
+                          alternatives: cisco ios or fortinet. --terms finds what matches any line of a text file,
+                          such as a list of the products you run
   filter.py answer DATA   read questions from standard input and write answers to standard output, one JSON object
                           a line. This is how a webpage uses the filter. See format/filter.schema.json.
 
@@ -14,7 +16,7 @@ import argparse, json, logging, sqlite3, sys, threading, time
 from contextlib import closing
 
 from index import open_index, read_only, sync
-from search import MOST, SHOW, TIMES, answer
+from search import MOST, SHOW, TIMES, answer, match_words
 
 CHECK_SECONDS = 5  # how often to look whether the data file has been scored again
 log = logging.getLogger("filter")
@@ -56,13 +58,30 @@ def answer_lines(data, index):
             sys.stdout.buffer.flush()
 
 
+def read_terms(path):
+    """The search terms in a text file, one on each line. Empty lines and lines that start with # are skipped."""
+    terms = []
+    with open(path, encoding="utf-8-sig") as file:  # -sig, because some Windows programs put a mark at the start
+        for number, line in enumerate(file, 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if not match_words(line):
+                raise ValueError(f"line {number} of {path} has nothing to search for: {line}")
+            terms.append(line)
+    if not terms:
+        raise ValueError(f"there are no search terms in {path}")
+    return terms
+
+
 def find(a, index):
     """Print the CVEs that match the options in a."""
+    local = {"terms": read_terms(a.terms)} if a.terms else {}
     sync(a.data, index)
     question = {"ask": "search", "q": " ".join(a.words), "time": a.time, "show": a.show,
                 "limit": a.limit, "offset": a.offset}
     with closing(open_index(index)) as db:
-        found = answer(db, question)
+        found = answer(db, question, **local)
     if a.json:
         print(json.dumps(found, indent=2))
         return
@@ -89,6 +108,7 @@ def main():
     f.add_argument("words", nargs="*")
     f.add_argument("--time", choices=TIMES, default="all")
     f.add_argument("--show", choices=SHOW, action="append", default=[], help="can be given more than once")
+    f.add_argument("--terms", metavar="FILE", help="a text file with one search on each line, of which any must match")
     f.add_argument("--limit", type=int, default=20, help=f"up to {MOST}")
     f.add_argument("--offset", type=int, default=0)
     f.add_argument("--json", action="store_true")

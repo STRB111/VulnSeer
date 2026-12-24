@@ -8,11 +8,13 @@ from text import ago, e, explained, name_of, now, parse_time, plural, why
 
 PER_PAGE = 50
 COUNT_CAP = 10_000  # above this the page says "more than"
+MAX_SEARCH = 200  # the longest search, in characters, so at most 100 words, which every filter must take
 MAX_PAGE = 200  # far pages are slow to find, and nobody reads them
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,19}", re.I)
 # The choices a filter understands (see format/filter.schema.json), with their names for people
 WINDOWS = {"30d": "Last 30 days", "1y": "Last year", "all": "All time"}
 FILTERS = {"exploited": "Used in attacks", "new": "Published this week", "news": "In the news", "unscored": "No severity rating yet"}
+EXAMPLE = "cisco or fortinet or citrix"  # shown under the search box
 CHANGED = "changed"  # shown as a switch, but kept in the address like a filter
 SHOW = [*FILTERS, CHANGED]
 BIG_RISE = 5  # the filter's rule for "changed", repeated here to explain it
@@ -54,7 +56,7 @@ def feed_for(q, filters):
 
 def read_search(params):
     """The search words and filters from an address, without anything the page doesn't know."""
-    q = " ".join(params.get("q", "").replace("\0", " ").split())[:100]
+    q = " ".join(params.get("q", "").replace("\0", " ").split())[:MAX_SEARCH]
     return q, [f for f in SHOW if f in params.get("show", "").split(",")]
 
 
@@ -90,7 +92,8 @@ def controls(params, q, window, filters):
         follow = f'<a href="{e(feed)}">Follow this search by RSS</a>. Copy the link into a feed reader to hear about new matches.'
     else:
         follow = "Search for a product to get an RSS feed of its new vulnerabilities."
-    return f"""<form class="search" action="/" role="search"><input type="search" name="q" value="{e(q)}" maxlength="100" placeholder="Product, vendor or CVE number" aria-label="Search vulnerabilities">{hidden}<button>Search</button></form>
+    return f"""<form class="search" action="/" role="search"><input type="search" name="q" value="{e(q)}" maxlength="{MAX_SEARCH}" placeholder="Product, vendor or CVE number" aria-label="Search vulnerabilities">{hidden}<button>Search</button></form>
+<p class="hint">Use “or” to search for several things at once, such as <a href="{e(list_url(EXAMPLE))}">{e(EXAMPLE)}</a>.</p>
 <div class="filters"><div class="group"><span>Active in</span>{windows}</div><div class="group"><span>Only show</span>{shows}</div>\
 <a class="switch{" on" if changed else ""}" href="{e(switch_url)}"><i aria-hidden="true"></i>What's changed since yesterday: {"on" if changed else "off"}</a></div>
 <p class="follow">{follow}</p>"""

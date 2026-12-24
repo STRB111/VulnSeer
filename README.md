@@ -20,7 +20,13 @@ They share no code, only the data file described in `format/schema.sql`. Only th
 
 The site is at http://127.0.0.1:8080. The filter also works from the command line:
 
-    python3 filter/filter.py find sample.db cisco --show exploited
+    python3 filter/filter.py find sample.db cisco or fortinet --show exploited
+
+All words must match, and `or` separates alternatives. The website's search box and RSS feeds work the same way.
+
+To search for a list, such as the products you run, put one search on each line of a text file. CVEs that match any line are found. There is no limit on the number of lines, and lines that start with `#` are skipped:
+
+    python3 filter/filter.py find sample.db --terms products.txt --time 30d
 
 For real data, use `python3 collector/collector.py --db vulnrank.db once`, or `run` instead of `once` to check every source every 20 minutes, staggered. The first run takes about 6 minutes and 2 GB of disk space.
 

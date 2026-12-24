@@ -150,6 +150,7 @@ def check_filter(command, path, patience=120):
         got = [scores[i] or 0 for i in ids]
         if got != sorted(got, reverse=True) or (got and got[0] != max(s or 0 for s in scores.values())):
             wrong.append("the highest scores don't come first")
+        top = ids[:2]
         if search(limit=1, offset=1)[1] != ids[1:2]:
             wrong.append("offset doesn't skip items")
         for name, right in facts.items():
@@ -158,6 +159,8 @@ def check_filter(command, path, patience=120):
                 wrong.append(f"show {name} finds {total:,} CVEs, but should find {len(right):,}")
         if ids and ids[0] not in search(q=ids[0], limit=200)[1]:
             wrong.append(f"a search for {ids[0]} doesn't find it")
+        if len(top) == 2 and not set(top) <= set(search(q=" or ".join(top), limit=200)[1]):
+            wrong.append(f"a search for {' or '.join(top)} doesn't find both")
         if search(q="zzqxjv nosuchword")[0]:
             wrong.append("a search for words that aren't there finds something")
         for name in ("new", "news", "changed"):
