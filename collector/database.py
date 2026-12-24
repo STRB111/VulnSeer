@@ -1,0 +1,75 @@
+"""The data file that the collector fills. format/schema.sql explains the tables that other components read."""
+import datetime as dt, sqlite3
+
+UTC = dt.timezone.utc
+
+
+FORMAT = "1"  # raise this when a change to the tables would break a filter or webpage that reads them
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS cves(
+  id TEXT PRIMARY KEY, title TEXT, vendor TEXT, product TEXT, description TEXT,
+  published TEXT, updated TEXT, cvss REAL, cvss_version TEXT, cvss_by TEXT,
+  exploitation TEXT, automatable TEXT, ecosystem TEXT, package TEXT,
+  score REAL, severity_pts REAL, usage_pts REAL, publicity_pts REAL,
+  prevalence_pts REAL, prevalence_note TEXT);
+CREATE INDEX IF NOT EXISTS cves_score ON cves(score DESC);
+CREATE TABLE IF NOT EXISTS kev(id TEXT PRIMARY KEY, name TEXT, added TEXT, due TEXT, ransomware TEXT, action TEXT);
+CREATE TABLE IF NOT EXISTS epss(id TEXT PRIMARY KEY, probability REAL, percentile REAL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS news(source TEXT, key TEXT, title TEXT, url TEXT, votes INTEGER, published TEXT, PRIMARY KEY(source, key));
+CREATE TABLE IF NOT EXISTS news_cves(source TEXT, key TEXT, cve TEXT, PRIMARY KEY(source, key, cve));
+CREATE INDEX IF NOT EXISTS news_cves_cve ON news_cves(cve);
+CREATE TABLE IF NOT EXISTS installs(ecosystem TEXT, package TEXT, count INTEGER, PRIMARY KEY(ecosystem, package)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pending(id TEXT PRIMARY KEY, updated TEXT, tries INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS pages(url TEXT PRIMARY KEY, checked TEXT);
+CREATE TABLE IF NOT EXISTS sources(name TEXT PRIMARY KEY, last_try TEXT, last_ok TEXT, last_error TEXT, note TEXT, title TEXT, url TEXT, used_for TEXT);
+CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, value TEXT);
+"""
+
+
+def now():
+    return dt.datetime.now(UTC)
+
+
+def iso(t):
+    return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_time(s):
+    t = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+
+def open_db(path):
+    db = sqlite3.connect(path, timeout=30)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA synchronous=NORMAL")
+    db.executescript(SCHEMA)
+    upgrade(db)
+    with db:
+        set_state(db, "format", FORMAT)
+    return db
+
+
+def upgrade(db):
+    """Bring a database from before the split up to date. The search index and score jumps now belong to the filter."""
+    if "title" in {r[1] for r in db.execute("PRAGMA table_info(sources)")}:
+        return
+    with db:
+        for trigger in ("insert", "delete", "update"):
+            db.execute(f"DROP TRIGGER IF EXISTS cves_fts_{trigger}")
+        for index in ("activity", "exploited", "unscored", "published"):
+            db.execute(f"DROP INDEX IF EXISTS cves_{index}")
+        db.execute("DROP TABLE IF EXISTS cves_fts")
+        db.execute("DROP TABLE IF EXISTS rises")
+        db.execute("DELETE FROM state WHERE key IN ('search_built','rises_since')")
+        for column in ("title", "url", "used_for"):
+            db.execute(f"ALTER TABLE sources ADD COLUMN {column} TEXT")
+
+
+def get_state(db, key):
+    row = db.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_state(db, key, value):
+    db.execute("INSERT OR REPLACE INTO state VALUES(?,?)", (key, value))

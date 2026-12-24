@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "How a webpage talks to a filter, format 1",
+  "description": "A filter is a program in any language. The webpage starts it with the path of the data file (see schema.sql) added to the end of its command, and keeps it running. Each question is one line of JSON on standard input, and gets exactly one line of JSON on standard output, in order. Log messages go to standard error. The filter ends when standard input closes. A filter that keeps its own index must answer with an error until the index is ready. The webpage gives up on an answer after 10 seconds and starts the filter again. Check a filter with: python3 format/check.py filter \"COMMAND\" FILE",
+  "$defs": {
+    "id": {"type": "string", "pattern": "^CVE-[0-9]{4}-[0-9]{4,19}$"},
+    "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}"},
+    "q": {"type": "string", "description": "Words to look for in the number, title, vendor, product and description. All must match. Empty means everything."},
+    "show": {
+      "type": "array",
+      "description": "Only CVEs for which all of these are true. exploited: in the kev table, or exploitation is active. new: published in the last 7 days. news: named in a story from the last 30 days, or settings.publicity.window_days if the data has it. unscored: cvss is NULL. changed: published in the last 24 hours, or the score rose by 5 or more in that time.",
+      "items": {"enum": ["exploited", "new", "news", "unscored", "changed"]}
+    },
+    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+    "question": {
+      "oneOf": [
+        {
+          "title": "search",
+          "description": "Which CVEs match, highest score first",
+          "type": "object",
+          "required": ["ask"],
+          "additionalProperties": false,
+          "properties": {
+            "ask": {"const": "search"},
+            "q": {"$ref": "#/$defs/q"},
+            "time": {"enum": ["30d", "1y", "all"], "default": "all", "description": "Only CVEs published, added to the kev table or named in a story in the last 30 days, or the last year"},
+            "show": {"$ref": "#/$defs/show"},
+            "limit": {"$ref": "#/$defs/limit"},
+            "offset": {"type": "integer", "minimum": 0, "default": 0}
+          },
+          "examples": [{"ask": "search", "q": "apache", "time": "1y", "show": ["exploited"], "limit": 50, "offset": 0}]
+        },
+        {
+          "title": "events",
+          "description": "What happened to the CVEs that match, newest first. Used for RSS",
+          "type": "object",
+          "required": ["ask"],
+          "additionalProperties": false,
+          "properties": {"ask": {"const": "events"}, "q": {"$ref": "#/$defs/q"}, "show": {"$ref": "#/$defs/show"}, "limit": {"$ref": "#/$defs/limit"}},
+          "examples": [{"ask": "events", "q": "apache", "limit": 200}]
+        }
+      ]
+    },
+    "search_answer": {
+      "type": "object",
+      "required": ["total", "items"],
+      "properties": {
+        "total": {"type": "integer", "description": "How many match in all, not only in this answer"},
+        "scored_at": {"$ref": "#/$defs/time", "description": "The scoring that this answer is based on"},
+        "rises_since": {"$ref": "#/$defs/time", "description": "When the filter began to keep track of score changes. Optional"},
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "new", "rise"],
+            "properties": {
+              "id": {"$ref": "#/$defs/id"},
+              "new": {"type": "boolean", "description": "Published in the last 24 hours"},
+              "rise": {"type": "number", "minimum": 0, "description": "Points gained in the last 24 hours. 0 if unknown"}
+            }
+          }
+        }
+      },
+      "examples": [{"total": 1, "scored_at": "2026-12-24T02:00:12Z", "rises_since": "2026-12-20T10:00:00Z", "items": [{"id": "CVE-2026-12345", "new": false, "rise": 15.4}]}]
+    },
+    "events_answer": {
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "kind", "at"],
+            "properties": {
+              "id": {"$ref": "#/$defs/id"},
+              "kind": {"enum": ["published", "attacks", "news"], "description": "attacks: reported as used in attacks. news: first named in a recent story, only given when show has news"},
+              "at": {"$ref": "#/$defs/time"}
+            }
+          }
+        }
+      },
+      "examples": [{"items": [{"id": "CVE-2026-12345", "kind": "published", "at": "2026-12-23T09:15:00Z"}]}]
+    },
+    "error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "string"}}, "examples": [{"error": "the search index isn't ready yet"}]}
+  }
+}
