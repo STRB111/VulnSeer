@@ -1,95 +1,75 @@
 # Vulnerabilities ranked by risk
 
-Gathers security vulnerabilities from free sources, ranks them by risk, and shows them on a web page, for anyone working in cybersecurity.
+Collects CVEs, exploitation data and security news from free sources, scores each CVE out of 100, and serves the ranking as a website.
 
-It is made of three parts. Use any one of them, combine them, or replace one with your own.
+There are three components. Each one works alone, with the others, or with a replacement you write.
 
-| Part | What it does | What it needs |
+| Component | Purpose | Requires |
 | --- | --- | --- |
-| `collector/` | Downloads the sources, scores every CVE and writes them to one data file | Python |
-| `filter/` | Searches and filters a data file | Python, a data file |
-| `web/` | Shows a data file as a website. With a filter it also has search, filters and RSS | Python with waitress, a data file |
+| `collector/` | Downloads the sources, scores every CVE and writes one SQLite file | Python |
+| `filter/` | Searches and filters that file | Python with SQLite 3.43+ |
+| `web/` | Serves that file as a website. With a filter it adds search, filters and RSS | Python, waitress |
 
-The parts share no code. They only share the data file, an SQLite database that is described in `format/schema.sql`.
+They share no code, only the data file described in `format/schema.sql`. Only the collector makes outbound connections, and the website listens on 127.0.0.1 by default. Tested with Python 3.13.
 
-Everything stays on your computer. Only the collector goes online, to download from its sources. The website answers only the computer it runs on, unless you change that. Python 3.13 is what it is tested with.
+## Quick start
 
-## Try it
-
-Make a small sample file, or collect the real data. The first collection downloads every CVE, takes about 6 minutes and needs about 2 GB of disk space.
-
-    python3 format/make_sample.py sample.db
-    python3 collector/collector.py --db vulnrank.db once
-
-Then use the parts you want:
-
-    # Search from the command line
-    python3 filter/filter.py find sample.db cisco --show exploited
-
-    # The website, at http://127.0.0.1:8080
     pip install waitress
-    python3 web/app.py --data sample.db
-
-    # The website with search, filters and RSS
+    python3 format/make_sample.py sample.db
     python3 web/app.py --data sample.db --filter "python3 filter/filter.py answer"
 
-`collector.py ... run` keeps the data current: each source is checked every 20 minutes, at a different minute. Each program explains its other options with `--help`.
+The site is at http://127.0.0.1:8080. The filter also works from the command line:
 
-## Scores
+    python3 filter/filter.py find sample.db cisco --show exploited
 
-Each vulnerability gets a score out of 100. Severity counts most (70), then use in real attacks (10), number of users (10) and publicity (10). When there is no data on the number of users, that part is left out and the rest is scaled to 100. The weights are in `collector/settings.json`.
+For real data, use `python3 collector/collector.py --db vulnrank.db once`, or `run` instead of `once` to check every source every 20 minutes, staggered. The first run takes about 6 minutes and 2 GB of disk space.
 
-When the scoring code changes, raise `FORMULA` in `collector/ranker.py`. Otherwise "What's changed" reports the change as scores rising.
+## Install
 
-## Write your own part
+On Debian 13 or similar, as root:
 
-`format/` has what you need, in any programming language:
+    sh install.sh
 
-- `schema.sql` is the data file. A collector writes it, and a filter or webpage reads it.
-- `filter.schema.json` is how a webpage talks to a filter: the webpage starts the filter as a program and they exchange lines of JSON.
-- `make_sample.py` makes a data file with a few real CVEs, so you don't need a collector to build the other parts.
-- `check.py` tells you what doesn't fit:
+This installs and connects all three components. To install only some, run `install.sh` in their folders. Rerun to update; data and settings are kept.
+
+| Component | Program and settings | Data | Service and user |
+| --- | --- | --- | --- |
+| Collector | `/opt/vulnrank` | `/var/lib/vulnrank` | `vulnrank` |
+| Filter | `/opt/vulnfilter` | | Started by the website |
+| Website | `/opt/vulnweb` | `/var/lib/vulnweb` (search index) | `vulnweb` |
+
+The listening address, port and filter command are in `/opt/vulnweb/settings.json`. A website installed on its own has no filter; to add one, install the filter and set:
+
+    "filter": ["/usr/bin/python3", "/opt/vulnfilter/filter.py", "--index", "/var/lib/vulnweb/filter.db", "answer"]
+
+The path to the data file is in `vulnweb.service`, which updates overwrite.
+
+## Scoring
+
+| Factor | Points |
+| --- | --- |
+| Severity | 70 |
+| Use in attacks | 10 |
+| Number of users | 10 |
+| Publicity | 10 |
+
+Without data on the number of users, that factor is left out and the rest is scaled to 100. The weights are in `collector/settings.json`. If you change the scoring code, raise `FORMULA` in `collector/ranker.py`, or "What's changed" reports the difference as rising scores.
+
+## Write your own component
+
+Any language works. `format/` contains:
+
+- `schema.sql`: the data file, written by a collector and read by a filter or website.
+- `filter.schema.json`: the JSON lines protocol between a website and the filter process it starts.
+- `make_sample.py`: makes a data file with a few real CVEs.
+- `check.py`: checks a data file or a filter against the format.
 
       python3 format/check.py data my-data.db
       python3 format/check.py filter "my-filter --option" sample.db
 
-Both descriptions are format 1. If a change would break existing parts, raise the number in `schema.sql`, `check.py` and all three parts (`FORMAT` in `collector/database.py`, `filter/index.py` and `web/data.py`).
+Both formats are at version 1. For a breaking change, raise the number in `schema.sql`, `check.py`, `collector/database.py`, `filter/index.py` and `web/data.py`.
 
-## Install on a server
-
-This needs Debian 13 or a similar system with systemd and Python. The filter also needs SQLite 3.43 or newer. As root, install all three parts and connect them:
-
-    sh install.sh
-
-Or install only the parts you want:
-
-    sh collector/install.sh
-    sh filter/install.sh
-    sh web/install.sh
-
-Run the same scripts to update. They are short, so you can read what they do first. This is what they add:
-
-| Part | Program and settings | Data | Service and user |
-| --- | --- | --- | --- |
-| Collector | `/opt/vulnrank` | `/var/lib/vulnrank` | `vulnrank` |
-| Filter | `/opt/vulnfilter` | None of its own | None, the website starts it |
-| Website | `/opt/vulnweb` | `/var/lib/vulnweb`, for the search index | `vulnweb` |
-
-The website script also installs `python3-waitress` if it's missing. An update keeps your data and both `settings.json` files.
-
-The website is at http://127.0.0.1:8080, and only that computer can open it. To let other computers in, set `host` to `0.0.0.0` in `/opt/vulnweb/settings.json` and run `systemctl restart vulnweb`.
-
-A website installed with its own script has no search. To add it, install the filter and set this in the same file:
-
-    "filter": ["/usr/bin/python3", "/opt/vulnfilter/filter.py", "--index", "/var/lib/vulnweb/filter.db", "answer"]
-
-To show a data file from somewhere else than the collector here, run `systemctl edit --full vulnweb` and change the path after `--data`. An update puts the original path back.
-
-## Sources
-
-CVE List, CISA Known Exploited Vulnerabilities, EPSS, CISA advisories, CERT-EU advisories (CC BY 4.0), UK NCSC (Open Government Licence v3.0) and Hacker News. The number of users is based on WordPress.org, PyPI, Debian popcon and our own estimates in `collector/product_estimates.json`. The page footer carries the credits that CERT-EU and the NCSC require.
-
-## Run the tests
+## Tests
 
     pip install waitress jsonschema
     (cd collector && python3 -m unittest test_collector)
@@ -97,12 +77,12 @@ CVE List, CISA Known Exploited Vulnerabilities, EPSS, CISA advisories, CERT-EU a
     (cd web && python3 -m unittest test_app)
     (cd format && python3 -m unittest test_format)
 
-The last one tests the parts together, and each one without the others.
+`test_format` covers the components together and each one alone.
+
+## Sources
+
+CVE List, CISA Known Exploited Vulnerabilities, EPSS, CISA advisories, CERT-EU advisories (CC BY 4.0), UK NCSC (Open Government Licence v3.0) and Hacker News. User numbers come from WordPress.org, PyPI, Debian popcon and our own estimates in `collector/product_estimates.json`. CERT-EU and the NCSC require the credits in the page footer. No source needs an API key.
 
 ## Licence
 
-The code is under the MIT licence, see `LICENSE`. The Inter and Space Grotesk fonts in `web/static/` have their own licences next to them. The CVEs in `format/sample.sql` come from the CVE List, CISA, EPSS and Hacker News, not from this project.
-
-## Passwords and keys
-
-This project needs none: every source is free and open. If that changes, keep the secret on the server, outside this folder, and have the code read it from there. `.gitignore` skips the usual files for secrets, such as `.env` and `*.key`.
+MIT, see `LICENSE`. The fonts in `web/static/` have their own licences next to them. The CVEs in `format/sample.sql` come from the CVE List, CISA, EPSS and Hacker News.
