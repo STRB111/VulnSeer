@@ -1,7 +1,18 @@
-import email.utils, json, sqlite3, tempfile, unittest
+import email.utils
+import gzip
+import io
+import json
+import sqlite3
+import tempfile
+import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
-import collector, database, ranker, sources
+
+import collector
+import database
+import ranker
+import sources
 
 CFG = json.loads(Path(__file__).with_name("settings.json").read_text())
 
@@ -54,6 +65,67 @@ class Tests(unittest.TestCase):
         self.assertEqual(fetch.call_count, 3)
         sources.register_sources(db)
         self.assertEqual(db.execute("SELECT source,cve FROM news JOIN news_cves USING(source,key)").fetchall(), [("certeu", "CVE-2026-0001")])
+
+    def test_one_bad_item_does_not_stop_a_feed(self):
+        db = sqlite3.connect(":memory:")
+        db.executescript(database.SCHEMA)
+        db.execute("INSERT INTO pages VALUES('https://cert.europa.eu/old','2020-01-01')")
+        today = email.utils.format_datetime(database.now())
+        item = "<item><title>{0}</title><link>https://cert.europa.eu/{0}</link><pubDate>{1}</pubDate></item>".format
+        feed = lambda *items: ("<rss><channel>" + "".join(items) + "</channel></rss>").encode()
+
+        def update(body):
+            def fetch(url, *_):
+                if url.endswith("/broken"):
+                    raise EOFError("cut off")
+                return body if url == sources.FEEDS["certeu"][0] else b"see CVE-2026-0001"
+            with mock.patch.object(sources, "fetch", fetch), mock.patch.object(sources.time, "sleep"), self.assertLogs("collector"):
+                return sources.update_feed(db, CFG, "certeu")
+
+        note = update(feed(item("undated", ""), item("odd", "yesterday"), item("broken", today), item("good", today)))
+        self.assertEqual(note, "1 advisories naming a CVE, 1 pages to retry")
+        self.assertEqual(db.execute("SELECT url FROM pages").fetchall(), [("https://cert.europa.eu/good",)])
+        with self.assertRaises(ValueError):
+            update(feed(item("undated", "")))
+
+    def test_full_download_removes_rejected_cves(self):
+        def zipped(files):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w") as z:
+                for name, body in files.items():
+                    z.writestr(name, body)
+            return out.getvalue()
+        record = lambda cve, state: json.dumps({"cveMetadata": {"cveId": cve, "state": state}, "containers": {"cna": {}}})
+        files = {f"cves/2026/0xxx/{cve}.json": record(cve, state)
+                 for cve, state in (("CVE-2026-0001", "PUBLISHED"), ("CVE-2026-0002", "REJECTED"))}
+        download = zipped({"cves.zip": zipped({**files, "cves/deltaLog.json": "[]"})})
+        with tempfile.TemporaryDirectory() as tmp:
+            db = database.open_db(Path(tmp, "a.db"))
+            db.execute("INSERT INTO cves(id) VALUES('CVE-2026-0002')")
+            db.commit()
+            with mock.patch.object(sources, "request", return_value=io.BytesIO(download)):
+                self.assertEqual(sources.load_baseline(db), 1)
+            self.assertEqual(db.execute("SELECT id FROM cves").fetchall(), [("CVE-2026-0001",)])
+            db.close()
+
+    def test_size_limit_is_on_the_unzipped_size(self):
+        def response(body):
+            r = io.BytesIO(gzip.compress(body))
+            r.headers = {"Content-Encoding": "gzip"}
+            return r
+        self.assertEqual(sources.read_body(response(b"a" * 1000), 1000), b"a" * 1000)
+        with self.assertRaises(ValueError):
+            sources.read_body(response(b"a" * 1001), 1000)
+
+    def test_settings_without_a_usable_schedule_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "settings.json")
+            for change in ({"minute_offsets": {"cve": 0}}, {"cycle_minutes": 0}):
+                path.write_text(json.dumps({**CFG, **change}))
+                with self.assertRaises(ValueError):
+                    collector.load_settings(path)
+            path.write_text(json.dumps(CFG))
+            self.assertEqual(collector.load_settings(path), CFG)
 
     def test_change_log_split_across_chunks(self):
         data = json.dumps([{"fetchTime": f"2026-01-0{n}", "new": [{"t": "é]["}]} for n in (4, 3, 2, 1)], ensure_ascii=False).encode()
