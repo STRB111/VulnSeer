@@ -5,31 +5,46 @@ from urllib.parse import quote
 
 from text import since
 
-FORMAT = "1"
-QUERY_SECONDS = 5
+FORMAT = "1"  # the version of format/schema.sql that this webpage reads
+QUERY_SECONDS = 5  # a page that needs longer than this is given up
+MEMORY_MAP = 512 * 1024 * 1024  # how much of the data file SQLite may read through shared memory instead of copying
+RESTART_SECONDS = 5  # the least time between two starts of a filter that keeps stopping
 log = logging.getLogger("web")
+# Everything the pages show about a CVE. Add a condition to the end. The first parameter is the date from which stories count.
 ROW = """SELECT c.*, k.name kev_name, k.added kev_added, k.due kev_due, k.ransomware kev_ransomware, k.action kev_action,
   e.probability epss, e.percentile epss_percentile,
   (SELECT count(*) FROM news_cves n JOIN news s USING(source,key) WHERE n.cve=c.id AND s.published>=?) stories
   FROM cves c LEFT JOIN kev k ON k.id=c.id LEFT JOIN epss e ON e.id=c.id WHERE """
 
 
+# ---------- the data file ----------
+
+def uses_wal(path):
+    """Whether an SQLite file is in WAL mode. Byte 18 of the file says so."""
+    with open(path, "rb") as file:
+        return file.read(19)[18:] == b"\x02"
+
+
 class Data:
+    """Opens the data file for reading, and remembers what is slow to work out."""
+
     def __init__(self, path):
         self.path = Path(path).resolve()
         self.ranks, self.ranks_at, self.lock = {}, None, threading.Lock()
 
     def connect(self):
-        # While the collector is stopped its WAL files are gone, and this user may not create them.
-        # Nothing is being written then, so the file can be read as it is.
-        idle = not Path(f"{self.path}-wal").exists()
-        db = sqlite3.connect(f"file:{quote(str(self.path))}?mode=ro{'&immutable=1' if idle else ''}", uri=True, timeout=5)
+        """A new read-only connection, which the caller closes."""
+        # In WAL mode, SQLite needs two extra files even to read. They are gone while the collector is stopped, and this
+        # user may not create them. Nothing is being written then, so SQLite can be told that the file won't change.
+        # That must never be said of a file in another mode, because it would then be read in the middle of a change.
+        idle = uses_wal(self.path) and not Path(f"{self.path}-wal").exists()
+        address = f"file:{quote(str(self.path))}?mode=ro{'&immutable=1' if idle else ''}"
+        db = sqlite3.connect(address, uri=True, timeout=QUERY_SECONDS)
         try:
             db.row_factory = sqlite3.Row
-            db.execute("PRAGMA query_only=1")
-            db.execute("PRAGMA mmap_size=536870912")
+            db.execute(f"PRAGMA mmap_size={MEMORY_MAP}")
             stop = time.monotonic() + QUERY_SECONDS
-            db.set_progress_handler(lambda: time.monotonic() > stop, 20000)
+            db.set_progress_handler(lambda: time.monotonic() > stop, 20000)  # checked every 20,000 steps of a query
             if state(db, "format") != FORMAT:
                 raise OSError(f"the data file has format {state(db, 'format')}, but this webpage reads format {FORMAT}")
             return db
@@ -38,19 +53,20 @@ class Data:
             raise
 
     def rank(self, db, score):
-        """Position among every CVE. Equal scores share a position."""
-        at = state(db, "scored_at")
+        """Position among every CVE. Equal scores share a position. It is counted once for each scoring."""
+        scored_at = state(db, "scored_at")
         with self.lock:
-            if at != self.ranks_at or score not in self.ranks:
-                ranks, seen = {}, 0
-                for s, n in db.execute("SELECT score,count(*) FROM cves GROUP BY score ORDER BY score DESC"):
-                    ranks[s] = seen + 1
-                    seen += n
-                self.ranks, self.ranks_at = ranks, at
+            if scored_at != self.ranks_at or score not in self.ranks:
+                ranks, higher = {}, 0
+                for value, count in db.execute("SELECT score,count(*) FROM cves GROUP BY score ORDER BY score DESC"):
+                    ranks[value] = higher + 1
+                    higher += count
+                self.ranks, self.ranks_at = ranks, scored_at
             return self.ranks.get(score)
 
 
 def state(db, key):
+    """A value from the state table, or None."""
     row = db.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
     return row[0] if row else None
 
@@ -61,26 +77,32 @@ def settings(db):
 
 
 def news_days(cfg):
+    """How many days a story counts."""
     return cfg.get("publicity", {}).get("window_days", 30)
 
 
 def rows_by_id(db, ids, days):
+    """The CVEs with these numbers. Numbers that aren't in the data are left out."""
     return {r["id"]: r for r in db.execute(ROW + f"c.id IN ({','.join('?' * len(ids))})", (since(days), *ids))}
 
 
+# ---------- the filter ----------
+
 class FilterError(OSError):
-    pass
+    """The filter didn't give a usable answer."""
 
 
 class Filter:
-    """Runs a filter as a program on this computer and talks to it over its standard input and output, one JSON object a line."""
+    """Runs a filter as a program on this computer, and talks to it as format/filter.schema.json describes.
+
+    There is one program for the whole site, so it gets one question at a time."""
 
     def __init__(self, command, data, timeout=10):
         self.command, self.timeout = [*command, str(Path(data).resolve())], timeout
         self.process, self.answers, self.started, self.lock = None, None, float("-inf"), threading.Lock()
 
     def start(self):
-        if time.monotonic() - self.started < 5:
+        if time.monotonic() - self.started < RESTART_SECONDS:
             raise FilterError("the filter stopped and will be started again in a few seconds")
         self.started, self.answers = time.monotonic(), queue.Queue()
         self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -93,35 +115,44 @@ class Filter:
 
     @staticmethod
     def listen(out, answers):
+        """Pass on each answer, and None at the end. It has its own thread, because reading can't be given a time limit."""
         with out:
             for line in out:
                 answers.put(line)
         answers.put(None)
 
     def stop(self):
-        if self.process:
-            self.process.kill()
-            self.process.wait()
-            self.process.stdin.close()
-            self.process = None
+        process, self.process = self.process, None
+        if process:
+            process.kill()
+            process.wait()
+            try:
+                process.stdin.close()
+            except OSError:
+                pass  # it stopped before it read the whole question
 
     def ask(self, kind, **question):
-        with self.lock:
-            try:
-                if not self.process:
-                    self.start()
-                self.process.stdin.write(json.dumps({"ask": kind, **question}).encode() + b"\n")
-                self.process.stdin.flush()
-                line = self.answers.get(timeout=self.timeout)
-                if line is None:
-                    raise FilterError("the filter stopped")
-                answer = json.loads(line)
-            except FilterError:
-                self.stop()
-                raise
-            except (OSError, ValueError, queue.Empty) as err:
-                self.stop()  # an answer that comes late must not be taken for the next one
-                raise FilterError(f"the filter didn't answer: {err!r}") from err
+        """The answer to a question, as a dict."""
+        # Without a limit here, visitors would queue behind a filter that hangs until no thread is left for other pages.
+        if not self.lock.acquire(timeout=self.timeout):
+            raise FilterError("the filter is still busy with other questions")
+        try:
+            if not self.process:
+                self.start()
+            self.process.stdin.write(json.dumps({"ask": kind, **question}).encode() + b"\n")
+            self.process.stdin.flush()
+            line = self.answers.get(timeout=self.timeout)
+            if line is None:
+                raise FilterError("the filter stopped")
+            answer = json.loads(line)
+        except FilterError:
+            self.stop()
+            raise
+        except (OSError, ValueError, queue.Empty) as err:
+            self.stop()  # an answer that comes late must not be taken for the next one
+            raise FilterError(f"the filter didn't answer: {err!r}") from err
+        finally:
+            self.lock.release()
         if "error" in answer:
             raise FilterError(answer["error"])
         return answer

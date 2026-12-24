@@ -3,8 +3,15 @@ import datetime as dt
 from html import escape
 
 UTC = dt.timezone.utc
-e = lambda s: escape(str(s), quote=True)
-now = lambda: dt.datetime.now(UTC)
+
+
+def e(s):
+    """Text that is safe to put in HTML. The name is short because every value on every page goes through it."""
+    return escape(str(s), quote=True)
+
+
+def now():
+    return dt.datetime.now(UTC)
 
 
 def parse_time(s):
@@ -13,10 +20,12 @@ def parse_time(s):
 
 
 def since(days):
+    """The date some days ago, to compare with dates and times in the data file."""
     return (now() - dt.timedelta(days=days)).strftime("%Y-%m-%d")
 
 
 def day(s):
+    """A date for people, such as Dec 24, 2026."""
     try:
         t = parse_time(s)
     except (ValueError, AttributeError):
@@ -34,7 +43,9 @@ def ago(s):
         return "just now"
     if minutes < 60:
         return plural(minutes, "minute") + " ago"
-    return plural(minutes // 60, "hour") + " ago" if minutes < 2880 else plural(minutes // 1440, "day") + " ago"
+    if minutes < 48 * 60:
+        return plural(minutes // 60, "hour") + " ago"
+    return plural(minutes // (24 * 60), "day") + " ago"
 
 
 def percent(p):
@@ -46,14 +57,18 @@ def points(n):
 
 
 def known(s):
+    """The text, or "" if it only says that nobody knows."""
     return "" if (s or "").strip().lower() in ("", "n/a", "unknown", "unspecified") else s.strip()
 
 
 def name_of(row, short=True):
     """Older records have no title, so use CISA's name or the start of the description."""
-    text = known(row["title"]) or known(row["kev_name"]) or " ".join((row["description"] or "").split())
-    limit = 120 if short or not (known(row["title"]) or known(row["kev_name"])) else 300
-    return (text[:limit - 3].rsplit(" ", 1)[0] + "…" if len(text) > limit else text) or row["id"]
+    title = known(row["title"]) or known(row["kev_name"])
+    text = title or " ".join((row["description"] or "").split())
+    limit = 300 if title and not short else 120
+    if len(text) > limit:
+        text = text[:limit - 3].rsplit(" ", 1)[0] + "…"
+    return text or row["id"]
 
 
 def exploited(row):
@@ -61,6 +76,7 @@ def exploited(row):
 
 
 def why(row):
+    """The main reasons for a score, in one line."""
     out = [row["id"], "no severity rating yet" if row["cvss"] is None else f"severity {row['cvss']:.1f}"]
     if row["kev_added"]:
         out.append(f"used in attacks, on the CISA list since {day(row['kev_added'])}")
@@ -76,4 +92,23 @@ def why(row):
 
 
 def rating_word(score):
-    return "critical" if score >= 9 else "high" if score >= 7 else "medium" if score >= 4 else "low" if score > 0 else "none"
+    """The official CVSS word for a rating."""
+    return next((word for word, least in (("critical", 9), ("high", 7), ("medium", 4), ("low", 0.1)) if score >= least), "none")
+
+
+def explained(cfg):
+    """Whether the data says how it was scored, in the form that "How we rank" can explain."""
+    needed = {"weights": ("severity", "usage", "publicity"), "usage": ("confirmed_attacks", "public_exploit", "epss_factor"),
+              "publicity": ("half_life_days", "window_days")}
+    return "unscored_severity" in cfg and all(name in cfg.get(group, {}) for group, names in needed.items() for name in names)
+
+
+def no_data_share(cfg):
+    """The share of the points for use in attacks that a CVE gets when nothing is known. The default is the collector's."""
+    return cfg.get("no_data_share", 0.5)
+
+
+def max_points(cfg, no_users=False):
+    """The most points each part can earn. Without data on the number of users, the other parts make up the 100."""
+    used = {k: v for k, v in cfg["weights"].items() if not (no_users and k == "prevalence")}
+    return {k: v * 100 / sum(used.values()) for k, v in used.items()}
