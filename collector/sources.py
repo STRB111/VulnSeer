@@ -30,6 +30,8 @@ from database import UTC, get_state, iso, now, parse_time, set_state
 CVE_FILES = "https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/"
 CVE_RELEASES = "https://github.com/CVEProject/cvelistV5/releases/download/"
 KEV = "https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_vulnerabilities.json"
+METASPLOIT = "https://raw.githubusercontent.com/rapid7/metasploit-framework/master/db/modules_metadata_base.json"
+METASPLOIT_PAGE = "https://github.com/rapid7/metasploit-framework/blob/master"  # a module's path comes after this
 EPSS = "https://api.first.org/data/v1/epss"
 HACKER_NEWS = "https://hn.algolia.com/api/v1/search_by_date"
 WORDPRESS = "https://api.wordpress.org/plugins/info/1.2/"
@@ -52,6 +54,7 @@ MAX_TRIES = 20          # give up on a changed CVE after this many failed downlo
 HN_DAYS = 14            # how far back to look for Hacker News stories, and to keep their votes current
 WORDPRESS_PAGES = 40    # pages of 250 plugins, most popular first
 MIN_KEV = 1000          # fewer entries than this means the download is incomplete
+MIN_EXPLOITS = 1000     # the same, for CVEs with a Metasploit exploit
 MIN_PACKAGES = 5000     # the same, for each list of install counts
 PAUSE = 0.5             # seconds between requests to the same site, to be polite
 
@@ -372,6 +375,33 @@ def update_kev(db, cfg):
     return f"{len(items)} exploited vulnerabilities"
 
 
+def update_metasploit(db, cfg):
+    """CVEs that Metasploit has a ready-made exploit for. Only the CVE number, name and address of each module are kept.
+
+    Its other modules are left out, because many of those only scan for a flaw.
+    """
+    body, etag = fetch_if_changed(db, METASPLOIT)
+    if body is None:
+        return "no change"
+    best = {}  # the most reliable module for each CVE, as (minus its rank, name, path), so that the lowest is the best
+    for module in json.loads(body).values():
+        if module["type"] != "exploit":
+            continue
+        entry = (-module["rank"], module["fullname"], module["path"])
+        for reference in module["references"]:
+            if CVE_RE.fullmatch(reference.strip()):
+                cve = reference.strip().upper()
+                best[cve] = min(entry, best.get(cve, entry))
+    if len(best) < MIN_EXPLOITS:
+        raise ValueError(f"Metasploit list looks incomplete ({len(best)} CVEs)")
+    with db:
+        db.execute("DELETE FROM metasploit")
+        db.executemany("INSERT INTO metasploit VALUES(?,?,?)",
+                       [(cve, name, METASPLOIT_PAGE + path) for cve, (_, name, path) in best.items()])
+        set_state(db, "etag:" + METASPLOIT, etag or "")
+    return f"{len(best)} CVEs with a ready-made exploit"
+
+
 def update_epss(db, cfg):
     """EPSS: the chance that each CVE is attacked in the next 30 days. New scores come out once a day."""
     latest = json.loads(fetch(EPSS + "?limit=1"))
@@ -522,6 +552,7 @@ def update_installs(db, cfg):
 SOURCES = {
     "cve": update_cve,
     "kev": update_kev,
+    "metasploit": update_metasploit,
     "epss": update_epss,
     "hn": update_hn,
     "installs": update_installs,
@@ -532,6 +563,7 @@ ABOUT = {
     "cve": ("CVE List", "https://www.cve.org/", "CVE details, severity ratings and signs of attack"),
     "kev": ("CISA known exploited list", "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
             "Confirmed attacks and what to do"),
+    "metasploit": ("Metasploit", "https://github.com/rapid7/metasploit-framework", "Ready-made exploits"),
     "epss": ("EPSS", "https://www.first.org/epss/", "Chance of attack, published once a day"),
     "hn": ("Hacker News", "https://news.ycombinator.com/", "Publicity"),
     "cisa": ("CISA advisories", "https://www.cisa.gov/news-events/cybersecurity-advisories", "Publicity"),

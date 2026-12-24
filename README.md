@@ -36,7 +36,7 @@ On Debian 13 or similar, as root:
 
     sh install.sh
 
-This installs and connects all three components. To install only some, run `install.sh` in their folders. Rerun to update; data and settings are kept.
+This installs and connects all three components. To install only some, run `install.sh` in their folders. Rerun to update; data and settings are kept. If an update adds a source, copy its settings from `collector/settings.json` to `/opt/vulnrank/settings.json`; the collector's log names what is missing.
 
 | Component | Program and settings | Data | Service and user |
 | --- | --- | --- | --- |
@@ -87,8 +87,8 @@ Both formats are at version 1. For a breaking change, raise the number in `schem
 
 ## Sources
 
-CVE List, CISA Known Exploited Vulnerabilities, EPSS, CISA advisories, CERT-EU advisories (CC BY 4.0), UK NCSC (Open Government Licence v3.0) and Hacker News. User numbers come from WordPress.org, PyPI, Debian popcon and our own estimates in `collector/product_estimates.json`. CERT-EU and the NCSC require the credits in the page footer. No source needs an API key.
+CVE List, CISA Known Exploited Vulnerabilities, Metasploit (BSD 3-clause), EPSS, CISA advisories, CERT-EU advisories (CC BY 4.0), UK NCSC (Open Government Licence v3.0) and Hacker News. User numbers come from WordPress.org, PyPI, Debian popcon and our own estimates in `collector/product_estimates.json`. CERT-EU, the NCSC and Metasploit require the credits in the page footer. No source needs an API key.
 
 ## Licence
 
-MIT, see `LICENSE`. The fonts in `web/static/` have their own licences next to them. The CVEs in `format/sample.sql` come from the CVE List, CISA, EPSS and Hacker News.
+MIT, see `LICENSE`. The fonts in `web/static/` have their own licences next to them. The CVEs in `format/sample.sql` come from the CVE List, CISA, Metasploit, EPSS and Hacker News.

@@ -77,7 +77,7 @@ class Tests(unittest.TestCase):
         rows = [line for line in self.db.iterdump() if line.startswith("INSERT")]
         self.db.execute(sql, args)
         self.db.commit()
-        clear = [f"DELETE FROM {table};" for table in ("cves", "kev", "epss", "news", "news_cves", "sources", "state")]
+        clear = [f"DELETE FROM {table};" for table in ("cves", "kev", "metasploit", "epss", "news", "news_cves", "sources", "state")]
         self.addCleanup(self.db.executescript, "".join(clear + rows))
 
     @classmethod
@@ -239,6 +239,26 @@ class Tests(unittest.TestCase):
 
     def test_rules_follow_settings(self):
         self.assertIn("Severity, up to 70 points", self.get("/how-we-rank")[1])
+
+    def test_ready_made_exploit(self):
+        self.assertIn("We look at three signs", self.get("/how-we-rank")[1])
+        self.app.cache.clear()
+        settings = {**SETTINGS, "usage": {**SETTINGS["usage"], "ready_made_exploit": 0.7}}
+        self.set("UPDATE state SET value=? WHERE key='settings'", json.dumps(settings))
+        self.set("INSERT INTO metasploit VALUES('CVE-2026-10001','exploit/a','https://example.com/a.rb')")
+        self.set("INSERT INTO metasploit VALUES('CVE-2026-10002','exploit/b','javascript:alert(1)')")
+        rules = self.get("/how-we-rank")[1]
+        for text in ("We look at four signs", "has a ready-made exploit: 7 points", "Other exploit code is public: 4 points",
+                     "/static/metasploit-license.txt"):
+            self.assertIn(text, rules)
+        html = self.get("/cve/CVE-2026-10001")[1]
+        self.assertIn("has a ready-made exploit.", html)
+        self.assertIn('href="https://example.com/a.rb"', html)
+        self.assertNotIn("no data on attacks", html)
+        self.assertNotIn("javascript:", self.get("/cve/CVE-2026-10002")[1])
+        self.filter.found = [{"id": "CVE-2026-10001"}]
+        self.assertIn("ready-made exploit in Metasploit", self.get("/")[1])
+        self.assertEqual(self.get("/static/metasploit-license.txt")[0], 200)
 
     def test_missing_data_wording(self):
         for share, detail in ((0.5, "so it gets a middle score for now"), (0, "so it earns no points here")):
