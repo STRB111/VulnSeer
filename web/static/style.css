@@ -1,24 +1,65 @@
+/* The look of every page. Colours follow the visitor's light or dark setting. */
+
 @font-face{font-family:Inter;src:url(/static/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:"Space Grotesk";src:url(/static/space-grotesk.woff2) format("woff2");font-weight:300 700;font-display:swap}
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0f1f,#eef1ff);--dim:light-dark(#50576d,#a4acc6);--line:light-dark(#d5dbee,#262d45);--zone:light-dark(#eef2ff,#131a30);--sev:light-dark(#1240e0,#6f90ff);--use:light-dark(#d4006a,#ff5fa8);--prev:light-dark(#0d8577,#2fc4b0);--pub:light-dark(#0b0f1f,#e3e7f7);--head:#1240e0}
+:root{
+  color-scheme:light dark;
+  --bg:light-dark(#fff,#0a0d18);
+  --ink:light-dark(#0b0f1f,#eef1ff);
+  --dim:light-dark(#50576d,#a4acc6);   /* less important text */
+  --line:light-dark(#d5dbee,#262d45);
+  --zone:light-dark(#eef2ff,#131a30);  /* quiet backgrounds */
+  --head:#1240e0;
+  /* the parts of a score: severity, use in attacks, number of users (prevalence) and publicity */
+  --sev:light-dark(#1240e0,#6f90ff);
+  --use:light-dark(#d4006a,#ff5fa8);
+  --prev:light-dark(#0d8577,#2fc4b0);
+  --pub:light-dark(#0b0f1f,#e3e7f7);
+}
+
+/* ---------- basics ---------- */
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-wrap:anywhere}
-h1,h2,h3,.num{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.15;margin:0;text-wrap:balance}
+h1,h2,.num{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.15;margin:0;text-wrap:balance}
+h1{font-size:clamp(28px,4vw,42px)}
+h2{font-size:26px;margin:40px 0 14px}
 p{margin:0 0 12px}
 a{color:var(--sev)}
 :focus-visible{outline:3px solid var(--sev);outline-offset:2px}
+
+/* ---------- the frame around every page ---------- */
 .in{max-width:1240px;margin:auto;padding-inline:max(16px,3vw)}
-.skip{position:absolute;left:-999px}.skip:focus{left:8px;top:8px;background:var(--bg);color:var(--ink);padding:10px;z-index:1}
+.skip{position:absolute;left:-999px}  /* only visible to people who use the keyboard */
+.skip:focus{left:8px;top:8px;background:var(--bg);color:var(--ink);padding:10px;z-index:1}
 .top{background:var(--head);color:#fff}
-.top a{color:#fff}.top :focus-visible{outline-color:#fff}
+.top a{color:#fff}
+.top :focus-visible{outline-color:#fff}
 .top .in{display:flex;flex-wrap:wrap;gap:4px 28px;align-items:center;justify-content:space-between;padding-block:14px}
 .brand{font:600 20px/1.2 "Space Grotesk",Inter,sans-serif;text-decoration:none}
-nav{display:flex;gap:24px}nav a{padding-block:8px;text-underline-offset:4px;text-decoration:none}nav a:hover,nav a[aria-current]{text-decoration:underline}
+nav{display:flex;gap:24px}
+nav a{padding-block:8px;text-underline-offset:4px;text-decoration:none}
+nav a:hover,nav a[aria-current]{text-decoration:underline}
 main{padding-block:30px 60px}
-h1{font-size:clamp(28px,4vw,42px)}h2{font-size:26px;margin:40px 0 14px}
 .lead{color:var(--dim);max-width:65ch;margin-top:8px}
 .warn{border-left:4px solid var(--use);background:var(--zone);padding:10px 14px}
+footer{border-top:1px solid var(--line);font-size:14px;color:var(--dim);padding-block:22px}
+footer p{max-width:85ch;margin:0 0 6px}
 
+/* ---------- score colours ---------- */
+/* f- fills a piece of a bar. The plain names colour the squares in a legend. */
+.f-sev{fill:var(--sev)}
+.f-use{fill:var(--use)}
+.f-prev{fill:var(--prev)}
+.f-pub{fill:var(--pub)}
+.sev{background:var(--sev)}
+.use{background:var(--use)}
+.prev{background:var(--prev)}
+.pub{background:var(--pub)}
+.bar{display:block;height:14px;background:var(--zone);width:100%}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px}
+.legend i{display:inline-block;width:10px;height:10px;margin-right:6px}
+
+/* ---------- search and filters ---------- */
 .search{display:flex;gap:10px;margin:22px 0 14px}
 .search input{flex:1;font:inherit;height:46px;padding:0 14px;border:1px solid var(--dim);border-radius:4px;background:var(--bg);color:var(--ink)}
 .search button{font:inherit;font-weight:600;height:46px;padding:0 20px;border:0;border-radius:4px;background:var(--sev);color:var(--bg);cursor:pointer}
@@ -28,46 +69,74 @@ h1{font-size:clamp(28px,4vw,42px)}h2{font-size:26px;margin:40px 0 14px}
 .group a{font-size:15px;padding:7px 12px;border:1px solid var(--line);border-radius:4px;color:var(--ink);text-decoration:none}
 .group a:hover{border-color:var(--ink)}
 .group a.on{background:var(--ink);border-color:var(--ink);color:var(--bg)}
-.switch{display:inline-flex;gap:8px;align-items:center;font-size:15px;padding-block:7px;color:var(--ink);text-decoration:none}.switch:hover{text-decoration:underline}
-.switch i{width:36px;height:20px;border-radius:10px;background:var(--dim);position:relative}.switch i::after{content:"";position:absolute;width:14px;height:14px;border-radius:50%;background:var(--bg);top:3px;left:3px}
-.switch.on i{background:var(--sev)}.switch.on i::after{left:19px}
-.tag{color:var(--sev);font-weight:600;margin-right:4px}
+.switch{display:inline-flex;gap:8px;align-items:center;font-size:15px;padding-block:7px;color:var(--ink);text-decoration:none}
+.switch:hover{text-decoration:underline}
+.switch i{width:36px;height:20px;border-radius:10px;background:var(--dim);position:relative}
+.switch i::after{content:"";position:absolute;width:14px;height:14px;border-radius:50%;background:var(--bg);top:3px;left:3px}
+.switch.on i{background:var(--sev)}
+.switch.on i::after{left:19px}
 .follow{font-size:14px;color:var(--dim);margin:14px 0 0}
-.meta{display:flex;flex-wrap:wrap;gap:4px 24px;justify-content:space-between;font-size:14px;color:var(--dim);margin:20px 0 8px}
-.legend{display:flex;flex-wrap:wrap;gap:4px 16px}.legend i{display:inline-block;width:10px;height:10px;margin-right:6px}
 
+/* ---------- the ranking ---------- */
+.meta{display:flex;flex-wrap:wrap;gap:4px 24px;justify-content:space-between;font-size:14px;color:var(--dim);margin:20px 0 8px}
 .list{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink)}
 .list li{position:relative;display:grid;grid-template-columns:64px 64px minmax(0,1fr) 220px;gap:16px;align-items:center;border-bottom:1px solid var(--line);padding:14px 0}
 .list li:hover{background:var(--zone)}
-.rk{color:var(--dim);text-align:end;font-size:14px;font-variant-numeric:tabular-nums}.sc{font-size:32px}
-.ti{font-weight:600;color:var(--ink);text-decoration:none}.ti::after{content:"";position:absolute;inset:0}.list li:hover .ti{text-decoration:underline}
+.list li:hover .ti{text-decoration:underline}
+.list li:hover .bar{background:var(--line)}
+.rk{color:var(--dim);text-align:end;font-size:14px;font-variant-numeric:tabular-nums}
+.sc{font-size:32px}
+.ti{font-weight:600;color:var(--ink);text-decoration:none}
+.ti::after{content:"";position:absolute;inset:0}  /* makes the whole row a link */
 .why{font-size:14px;color:var(--dim);display:block}
-.bar{display:flex;height:14px;background:var(--zone);width:100%}.list li:hover .bar{background:var(--line)}.bar i{display:block;height:100%}
-.sev{background:var(--sev)}.use{background:var(--use)}.prev{background:var(--prev)}.pub{background:var(--pub)}
+.tag{color:var(--sev);font-weight:600;margin-right:4px}
 .empty{padding:40px 0;border-block:1px solid var(--line)}
-.pages{display:flex;justify-content:space-between;margin-top:20px}.pages a{padding-block:10px}
+.pages{display:flex;justify-content:space-between;margin-top:20px}
+.pages a{padding-block:10px}
 
+/* ---------- the page of one CVE ---------- */
 .back{font-size:15px}
 .hero{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:20px 48px;align-items:start;margin:14px 0 28px}
 .hero .id{color:var(--dim);margin:0 0 6px}
 .hero h1{font-size:clamp(24px,3vw,34px)}
-.total .num{font-size:60px;line-height:1}.total .bar{margin:12px 0 8px}.total p{font-size:15px;color:var(--dim);margin:0}
+.total .num{font-size:60px;line-height:1}
+.total .bar{margin:12px 0 8px}
+.total p{font-size:15px;color:var(--dim);margin:0}
 .cols{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:0 48px}
 .cols h2:first-child{margin-top:0}
 .text{white-space:pre-line;max-width:75ch}
-.parts{border-collapse:collapse;width:100%}.parts th,.parts td{text-align:start;vertical-align:top;padding:12px 16px 12px 0;border-top:1px solid var(--line);font-weight:400}
-.parts th{font-weight:600;width:190px}.parts td:last-child{text-align:end;padding-right:0;white-space:nowrap}
+.parts{border-collapse:collapse;width:100%}
+.parts th,.parts td{text-align:start;vertical-align:top;padding:12px 16px 12px 0;border-top:1px solid var(--line);font-weight:400}
+.parts th{font-weight:600;width:190px}
+.parts td:last-child{text-align:end;padding-right:0;white-space:nowrap}
 .parts th i{display:inline-block;width:10px;height:10px;margin-right:8px}
-.facts{margin:0;font-size:15px}.facts dt{color:var(--dim);font-size:14px}.facts dd{margin:0 0 12px}
-.stories{padding-left:20px;margin:0}.stories li{margin-bottom:8px}.stories small{color:var(--dim);font-size:14px;display:block}
-.links{list-style:none;padding:0;margin:0}.links a{display:inline-block;padding-block:5px}
+.facts{margin:0;font-size:15px}
+.facts dt{color:var(--dim);font-size:14px}
+.facts dd{margin:0 0 12px}
+.stories{padding-left:20px;margin:0}
+.stories li{margin-bottom:8px}
+.stories small{color:var(--dim);font-size:14px;display:block}
+.links{list-style:none;padding:0;margin:0}
+.links a{display:inline-block;padding-block:5px}
 
+/* ---------- How we rank ---------- */
 .prose{max-width:75ch}
-.weights{display:flex;height:52px;margin:24px 0 8px}.weights i{height:100%}
-table.src{border-collapse:collapse;width:100%}table.src th,table.src td{text-align:start;vertical-align:top;padding:10px 20px 10px 0;border-top:1px solid var(--line)}
-.scroll{overflow-x:auto;overflow-wrap:normal}
-footer{border-top:1px solid var(--line);font-size:14px;color:var(--dim);padding-block:22px}footer p{max-width:85ch;margin:0 0 6px}
+.weights{display:block;width:100%;height:52px;margin:24px 0 8px}
+.src{border-collapse:collapse;width:100%}
+.src th,.src td{text-align:start;vertical-align:top;padding:10px 20px 10px 0;border-top:1px solid var(--line)}
+.scroll{overflow-x:auto;overflow-wrap:normal}  /* the table scrolls on its own on a narrow screen */
+
+/* ---------- phones ---------- */
 @media(max-width:760px){
-.list li{grid-template-columns:52px minmax(0,1fr);gap:6px 12px}.rk{display:none}.sc{font-size:28px;align-self:start}.list .bar{grid-column:2;height:10px}
-.hero,.cols{grid-template-columns:minmax(0,1fr)}.group a{padding:9px 12px}.parts th{width:auto}.parts tr{display:grid;grid-template-columns:minmax(0,1fr) auto;border-top:1px solid var(--line);padding:10px 0}.parts th,.parts td{border:0;padding:0}.parts td:nth-child(2){grid-row:2;grid-column:1/-1}}
-svg.bar,svg.weights{display:block;width:100%}.f-sev{fill:var(--sev)}.f-use{fill:var(--use)}.f-prev{fill:var(--prev)}.f-pub{fill:var(--pub)}
+  .group a{padding:9px 12px}
+  .list li{grid-template-columns:52px minmax(0,1fr);gap:6px 12px}
+  .list .bar{grid-column:2;height:10px}
+  .rk{display:none}
+  .sc{font-size:28px;align-self:start}
+  .hero,.cols{grid-template-columns:minmax(0,1fr)}
+  /* each part of the score: name and points on one line, the explanation below */
+  .parts tr{display:grid;grid-template-columns:minmax(0,1fr) auto;border-top:1px solid var(--line);padding:10px 0}
+  .parts th,.parts td{border:0;padding:0}
+  .parts th{width:auto}
+  .parts td:nth-child(2){grid-row:2;grid-column:1/-1}
+}
