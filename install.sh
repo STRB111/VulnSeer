@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs or updates all three parts, and connects them. Run as root: sh install.sh
-# To install only some parts, run their own scripts instead. Settings and data that are already there are kept.
+# Installs or updates all three components, and connects them. Run as root: sh install.sh
+# To install only some components, run their own scripts instead. Settings and data that are already there are kept.
 set -eu
 cd "$(dirname "$0")"
 
@@ -24,7 +24,7 @@ fi
 sh web/install.sh
 
 echo
-echo "All three parts are installed."
+echo "All three components are installed."
 if grep -q '"filter": null' /opt/vulnweb/settings.json; then
   echo "The website keeps its earlier settings, which have no search. The README says how to add it."
 fi
