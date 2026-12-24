@@ -22,10 +22,29 @@ CHECK_SECONDS = 5  # how often to look whether the data file has been scored aga
 log = logging.getLogger("filter")
 
 
-def reply(db, line):
+def add_versions(found, data, in_full=False):
+    """Add the affected versions to each item of an answer: one short line, and in full if asked for.
+
+    The index doesn't have them, because nothing searches them. They come from the data file.
+    """
+    with closing(sqlite3.connect(read_only(data), uri=True)) as db:
+        for item in found["items"]:
+            # The collector may have removed a CVE since the index was made
+            row = db.execute("SELECT versions FROM cves WHERE id=?", (item["id"],)).fetchone()
+            item["versions"] = row and row[0] or ""
+            if in_full:
+                item["affected"] = [
+                    {"vendor": vendor, "product": product, "package": package, "versions": json.loads(versions),
+                     "unaffected": json.loads(unaffected), "others": others}
+                    for vendor, product, package, versions, unaffected, others in db.execute("""SELECT vendor, product,
+                        package, versions, unaffected, others FROM affected WHERE cve=? ORDER BY n""", (item["id"],))]
+    return found
+
+
+def reply(db, data, line):
     """The answer to one line of input. Every line gets one, because the webpage counts on it."""
     try:
-        return answer(db, json.loads(line))
+        return add_versions(answer(db, json.loads(line)), data)
     except (ValueError, LookupError) as err:
         return {"error": str(err)}
     except Exception as err:
@@ -54,7 +73,7 @@ def answer_lines(data, index):
     with closing(open_index(index)) as db:
         threading.Thread(target=keep_current, args=(data, index), daemon=True).start()
         for line in sys.stdin.buffer:
-            sys.stdout.buffer.write(json.dumps(reply(db, line)).encode() + b"\n")
+            sys.stdout.buffer.write(json.dumps(reply(db, data, line)).encode() + b"\n")
             sys.stdout.buffer.flush()
 
 
@@ -74,6 +93,11 @@ def read_terms(path):
     return terms
 
 
+def printable(text):
+    """Text on one line, without terminal control codes."""
+    return "".join(c for c in " ".join(text.split()) if c.isprintable())
+
+
 def find(a, index):
     """Print the CVEs that match the options in a."""
     local = {"terms": read_terms(a.terms)} if a.terms else {}
@@ -83,18 +107,17 @@ def find(a, index):
     with closing(open_index(index)) as db:
         found = answer(db, question, **local)
     if a.json:
-        print(json.dumps(found, indent=2))
+        print(json.dumps(add_versions(found, a.data, in_full=True), indent=2))
         return
     # The index has no text to show, so that comes from the data file. A title can be missing, see format/schema.sql.
-    details = """SELECT c.score, coalesce(nullif(c.title,''), nullif(k.name,''), c.description, '')
+    details = """SELECT c.score, coalesce(nullif(c.title,''), nullif(k.name,''), c.description, ''), c.versions
         FROM cves c LEFT JOIN kev k ON k.id=c.id WHERE c.id=?"""
     with closing(sqlite3.connect(read_only(a.data), uri=True)) as data:
         for item in found["items"]:
             # The collector may have removed a CVE since the search
-            score, title = data.execute(details, (item["id"],)).fetchone() or (0, "")
-            title = " ".join(title.split())
-            title = "".join(c for c in title if c.isprintable())  # no terminal control codes
-            print(f"{score or 0:5.1f}  {item['id']:<16}  {title[:90]}")
+            score, title, versions = data.execute(details, (item["id"],)).fetchone() or (0, "", None)
+            print(f"{score or 0:5.1f}  {item['id']:<16}  {printable(title)[:90]}")
+            print(f"{'':25}Affects: {printable(versions or '') or 'versions not given'}")
     print(f"{len(found['items'])} of {found['total']:,} matches", file=sys.stderr)
 
 
