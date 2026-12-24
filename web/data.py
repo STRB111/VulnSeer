@@ -12,9 +12,10 @@ RESTART_SECONDS = 5  # the least time between two starts of a filter that keeps 
 log = logging.getLogger("web")
 # Everything the pages show about a CVE. Add a condition to the end. The first parameter is the date from which stories count.
 ROW = """SELECT c.*, k.name kev_name, k.added kev_added, k.due kev_due, k.ransomware kev_ransomware, k.action kev_action,
-  e.probability epss, e.percentile epss_percentile,
+  x.name exploit, x.url exploit_url, e.probability epss, e.percentile epss_percentile,
   (SELECT count(*) FROM news_cves n JOIN news s USING(source,key) WHERE n.cve=c.id AND s.published>=?) stories
-  FROM cves c LEFT JOIN kev k ON k.id=c.id LEFT JOIN epss e ON e.id=c.id WHERE """
+  FROM cves c LEFT JOIN kev k ON k.id=c.id LEFT JOIN epss e ON e.id=c.id
+  LEFT JOIN metasploit x ON x.id=c.id WHERE """
 
 
 # ---------- the data file ----------
@@ -47,6 +48,10 @@ class Data:
             db.set_progress_handler(lambda: time.monotonic() > stop, 20000)  # checked every 20,000 steps of a query
             if state(db, "format") != FORMAT:
                 raise OSError(f"the data file has format {state(db, 'format')}, but this webpage reads format {FORMAT}")
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='metasploit'").fetchone():
+                # This table is optional. An empty one in memory lets ROW work without it.
+                db.execute("PRAGMA temp_store=MEMORY")
+                db.execute("CREATE TEMP TABLE metasploit(id TEXT PRIMARY KEY, name TEXT, url TEXT)")
             return db
         except BaseException:
             db.close()
