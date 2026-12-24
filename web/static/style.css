@@ -76,6 +76,7 @@ footer p{max-width:85ch;margin:0 0 6px}
 .switch.on i{background:var(--sev)}
 .switch.on i::after{left:19px}
 .follow{font-size:14px;color:var(--dim);margin:14px 0 0}
+.hint{font-size:14px;color:var(--dim);margin:-6px 0 14px}
 
 /* ---------- the ranking ---------- */
 .meta{display:flex;flex-wrap:wrap;gap:4px 24px;justify-content:space-between;font-size:14px;color:var(--dim);margin:20px 0 8px}
