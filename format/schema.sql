@@ -39,6 +39,13 @@ CREATE TABLE kev(
   action TEXT              -- what to do about it. May be NULL
 );
 
+-- Optional table: CVEs that Metasploit, a tool for testing defences, has a ready-made exploit for
+CREATE TABLE metasploit(
+  id TEXT PRIMARY KEY,     -- a CVE number. It doesn't need to be in cves yet
+  name TEXT,               -- the module, such as exploit/multi/http/struts2_content_type_ognl
+  url TEXT                 -- a page about the module. Must start with https://
+);
+
 -- Chance of attack in the next 30 days, from EPSS
 CREATE TABLE epss(id TEXT PRIMARY KEY, probability REAL, percentile REAL);  -- both 0 to 1
 
