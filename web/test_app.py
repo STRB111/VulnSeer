@@ -1,21 +1,34 @@
-"""Run with: python3 -m unittest test_app"""
-import datetime as dt, json, sqlite3, sys, tempfile, unittest
+"""Tests for the website, with a made-up data file and a stand-in for the filter.
+
+Run from this folder with: python3 -m unittest test_app
+"""
+import datetime as dt, html as html_lib, json, shutil, sqlite3, sys, tempfile, unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 import app, data
 
 HERE = Path(__file__).parent
 SCHEMA = (HERE.parent / "format/schema.sql").read_text()
-SETTINGS = {"weights": {"severity": 70, "usage": 10, "prevalence": 10, "publicity": 10}, "unscored_severity": 5.0, "no_data_share": 0.5,
-            "usage": {"confirmed_attacks": 1.0, "public_exploit": 0.4, "epss_factor": 0.9}, "publicity": {"half_life_days": 3, "window_days": 30},
-            "cycle_minutes": 20, "minute_offsets": {"cve": 0, "certeu": 15}}
-now = lambda: dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+SETTINGS = {
+    "weights": {"severity": 70, "usage": 10, "prevalence": 10, "publicity": 10},
+    "unscored_severity": 5.0,
+    "no_data_share": 0.5,
+    "usage": {"confirmed_attacks": 1.0, "public_exploit": 0.4, "epss_factor": 0.9},
+    "publicity": {"half_life_days": 3, "window_days": 30},
+    "cycle_minutes": 20,
+    "minute_offsets": {"cve": 0, "certeu": 15},
+}
+# A filter program that answers every question with ANSWER, which is replaced by a Python expression
 FILTER = """
 import json, sys
 for line in sys.stdin:
     q = json.loads(line)
-    print(json.dumps(ANSWERS), flush=True)
+    print(json.dumps(ANSWER), flush=True)
 """
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class StandIn:
@@ -27,7 +40,8 @@ class StandIn:
         self.asked.append((kind, question))
         if kind == "events":
             return {"items": [{"id": i, "kind": k, "at": at} for i, k, at in self.events]}
-        return {"total": len(self.found), "rises_since": self.since, "items": [{"new": False, "rise": 0, **i} for i in self.found]}
+        items = [{"new": False, "rise": 0, **item} for item in self.found]
+        return {"total": len(items), "rises_since": self.since, "items": items}
 
 
 class Tests(unittest.TestCase):
@@ -47,8 +61,11 @@ class Tests(unittest.TestCase):
         db.execute("INSERT INTO news VALUES('hn','1','Bad link','javascript:alert(1)',1,?)", (today,))
         db.execute("INSERT INTO news_cves VALUES('hn','1','CVE-2026-10001')")
         db.execute("UPDATE cves SET prevalence_pts=8, prevalence_note='Estimated to be widely used' WHERE id='CVE-2026-10003'")
-        db.executemany("INSERT INTO sources VALUES(?,?,?,?,?)", [("cve", "CVE List", "https://www.cve.org/", "CVE details", today), ("certeu", "CERT-EU advisories", "javascript:x", "Publicity", None)])
-        db.executemany("INSERT INTO state VALUES(?,?)", [("format", "1"), ("scored_at", today), ("rules", "a"), ("settings", json.dumps(SETTINGS))])
+        db.executemany("INSERT INTO sources VALUES(?,?,?,?,?)", [
+            ("cve", "CVE List", "https://www.cve.org/", "CVE details", today),
+            ("certeu", "CERT-EU advisories", "javascript:x", "Publicity", None)])
+        db.executemany("INSERT INTO state VALUES(?,?)", [
+            ("format", "1"), ("scored_at", today), ("rules", "a"), ("settings", json.dumps(SETTINGS))])
         db.commit()
 
     def setUp(self):
@@ -56,23 +73,32 @@ class Tests(unittest.TestCase):
         self.app.filter = self.filter = StandIn()
 
     def set(self, sql, *args):
-        """Change the data for one test."""
-        before = list(self.db.iterdump())
+        """Change the data for one test. Afterwards every row is put back."""
+        rows = [line for line in self.db.iterdump() if line.startswith("INSERT")]
         self.db.execute(sql, args)
         self.db.commit()
-        def undo():
-            self.db.executescript("PRAGMA writable_schema=0;" + "".join(f"DELETE FROM {t};" for t in ("cves", "kev", "news", "news_cves", "sources", "state")) + "".join(x for x in before if x.startswith("INSERT")))
-        self.addCleanup(undo)
+        clear = [f"DELETE FROM {table};" for table in ("cves", "kev", "epss", "news", "news_cves", "sources", "state")]
+        self.addCleanup(self.db.executescript, "".join(clear + rows))
 
     @classmethod
     def tearDownClass(cls):
         cls.db.close()
         cls.tmp.cleanup()
 
-    def get(self, path, query="", method="GET"):
+    def get(self, path, query="", method="GET", **environ):
+        """Ask for a page as a web server would. Returns its status, body and headers."""
         out = {}
-        body = b"".join(self.app({"REQUEST_METHOD": method, "PATH_INFO": path, "QUERY_STRING": query}, lambda s, h: out.update(status=int(s[:3]), headers=dict(h))))
+        environ = {"REQUEST_METHOD": method, "PATH_INFO": path, "QUERY_STRING": query, **environ}
+        body = b"".join(self.app(environ, lambda status, headers: out.update(status=int(status[:3]), headers=dict(headers))))
         return out["status"], body.decode(), out["headers"]
+
+    def filter_program(self, answer, timeout=10):
+        """A real filter that runs as a program. answer is a Python expression, in which q is the question."""
+        program = Path(self.tmp.name, "f.py")
+        program.write_text(FILTER.replace("ANSWER", answer))
+        running = data.Filter([sys.executable, str(program)], self.path, timeout)
+        self.addCleanup(running.stop)
+        return running
 
     def test_without_a_filter_there_is_only_the_ranking(self):
         self.app.filter = None
@@ -91,7 +117,8 @@ class Tests(unittest.TestCase):
     def test_the_filter_decides_what_is_listed(self):
         self.filter.found = [{"id": "CVE-2026-10002"}, {"id": "CVE-2026-99999"}, {"id": "CVE-2026-10003"}]
         html = self.get("/", "q=some+thing&show=exploited,nonsense&time=1y&page=2")[1]
-        self.assertEqual(self.filter.asked, [("search", {"q": "some thing", "time": "1y", "show": ["exploited"], "limit": 50, "offset": 50})])
+        question = {"q": "some thing", "time": "1y", "show": ["exploited"], "limit": 50, "offset": 50}
+        self.assertEqual(self.filter.asked, [("search", question)])
         self.assertLess(html.index("CVE-2026-10002"), html.index("Old flaw"))
         self.assertNotIn("&lt;script&gt;", html)
         self.get("/")
@@ -100,34 +127,82 @@ class Tests(unittest.TestCase):
         self.assertIn("Nothing matches", self.get("/", "q=x")[1])
 
     def test_real_filter_program(self):
-        program = Path(self.tmp.name, "f.py")
-        ask = lambda body, timeout=10: data.Filter([sys.executable, str(program)], self.path, timeout)
-        program.write_text(FILTER.replace("ANSWERS", '{"path": sys.argv[-1], **q}'))
-        f = ask("")
-        self.assertEqual([f.ask("search", q=str(n)) for n in range(3)], [{"path": str(self.path.resolve()), "ask": "search", "q": str(n)} for n in range(3)])
+        f = self.filter_program('{"path": sys.argv[-1], **q}')
+        path = str(self.path.resolve())
+        for n in "012":  # it keeps running between questions
+            self.assertEqual(f.ask("search", q=n), {"path": path, "ask": "search", "q": n})
+
+    def test_a_filter_that_stops_is_started_again(self):
+        f = self.filter_program("q")
+        f.ask("search")
         first = f.process
         first.kill()
-        f.started = float("-inf")
+        first.wait()
         with self.assertRaises(data.FilterError):
             f.ask("search")
-        self.assertEqual(f.ask("search")["ask"], "search")  # it was started again
+        with self.assertRaisesRegex(data.FilterError, "in a few seconds"):
+            f.ask("search")
+        f.started = float("-inf")  # as if those seconds had passed
+        self.assertEqual(f.ask("search"), {"ask": "search"})
         self.assertIsNot(f.process, first)
-        f.stop()
-        for body in ('{"error": "not ready"}', '[][0]', '__import__("time").sleep(60)'):
-            program.write_text(FILTER.replace("json.dumps(ANSWERS)", "json.dumps(%s)" % body))
-            f = ask("", 1)
-            self.app.filter = f
+
+    def test_a_filter_that_fails_only_stops_the_search(self):
+        for answer in ('{"error": "not ready"}', "[][0]", '__import__("time").sleep(60)'):
+            self.app.filter = self.filter_program(answer, timeout=1)
             with self.assertLogs("web"):
                 status, html, headers = self.get("/", "q=x")
             self.assertEqual((status, headers["Retry-After"]), (503, "60"))
-            self.assertIn("Search isn't available right now", html)
+            self.assertIn("Search isn't available right now", html_lib.unescape(html))
             self.assertEqual(self.get("/cve/CVE-2026-10003")[0], 200)
-            f.stop()
+
+    def test_a_busy_filter_is_not_waited_for_forever(self):
+        f = self.filter_program("q", timeout=0.1)
+        with f.lock, self.assertRaisesRegex(data.FilterError, "busy"):
+            f.ask("search")
+
+    def test_a_file_that_is_being_changed(self):
+        """Without WAL mode a reader must wait, not read half of a change."""
+        self.app.data.path = path = Path(self.tmp.name, "changing.db")
+        shutil.copy(self.path, path)
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+        db.execute("BEGIN EXCLUSIVE")
+        data.QUERY_SECONDS, usual = 0.1, data.QUERY_SECONDS
+        self.addCleanup(setattr, data, "QUERY_SECONDS", usual)
+        with self.assertLogs("web"):
+            self.assertEqual(self.get("/how-we-rank")[0], 503)
+        db.rollback()
+        self.assertEqual(self.get("/how-we-rank")[0], 200)
+
+    def test_wal_file_in_a_folder_that_cannot_be_written(self):
+        path = Path(self.tmp.name, "wal.db")
+        shutil.copy(self.path, path)
+        db = sqlite3.connect(path)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.close()
+        self.app.data.path = path
+        self.assertEqual(self.get("/how-we-rank")[0], 200)
+        self.assertFalse(Path(f"{path}-shm").exists())  # nothing was created next to it
+
+    def test_unknown_facts(self):
+        """Another collector may know less than ours."""
+        self.set("INSERT INTO epss VALUES('CVE-2026-10003',0.5,NULL)")
+        self.set("UPDATE cves SET cvss_version=NULL, cvss_by=NULL WHERE id='CVE-2026-10003'")
+        html = self.get("/cve/CVE-2026-10003")[1]
+        self.assertIn("CVSS rating of 10.0 out of 10 (critical).<", html)
+        self.assertIn("in the next 30 days at 50%.<", html)
+        self.set("UPDATE news SET url=NULL")
+        self.assertEqual(self.get("/cve/CVE-2026-10001")[0], 200)
+        settings = {**SETTINGS, "weights": {"severity": 100}}
+        self.set("UPDATE state SET value=? WHERE key='settings'", json.dumps(settings))
+        self.assertIn("say how it was scored", self.get("/how-we-rank")[1])
 
     def test_data_without_an_explanation_of_the_scores(self):
         self.set("DELETE FROM state WHERE key='settings'")
         self.assertEqual(self.get("/")[0], 200)
         self.assertIn("say how it was scored", self.get("/how-we-rank")[1])
+        self.assertNotIn("Updated every", self.get("/")[1])
         html = self.get("/cve/CVE-2026-10002")[1]
         self.assertIn("No rating published yet.", html)
         self.assertNotIn("Counted as", html)
@@ -177,7 +252,7 @@ class Tests(unittest.TestCase):
         for text in ("CERT-EU advisories", ":15, :35, :55", "not yet", "CC BY 4.0", "Open Government Licence v3.0"):
             self.assertIn(text, html)
         self.assertNotIn("javascript:", html)
-        for source in ("certeu", "somewhere-new"):
+        for source in ("certeu", "somewhere-new"):  # a source without a title is shown by its name
             self.set("INSERT INTO news VALUES(?,'9','A story','https://example.org/',0,?)", source, now())
             self.set("INSERT INTO news_cves VALUES(?,'9','CVE-2026-10002')", source)
         html = self.get("/cve/CVE-2026-10002")[1]
@@ -195,10 +270,12 @@ class Tests(unittest.TestCase):
 
     def test_feed_events(self):
         old, new = "2010-01-01T00:00:00Z", now()
-        self.filter.events = [("CVE-2026-10001", "news", new), ("CVE-2026-99999", "published", new), ("CVE-2026-10002", "published", "nonsense"),
-                              ("CVE-2026-10003", "attacks", "2010-02-01"), ("CVE-2026-10003", "published", old)]
+        self.filter.events = [
+            ("CVE-2026-10001", "news", new), ("CVE-2026-99999", "published", new), ("CVE-2026-10002", "published", "nonsense"),
+            ("CVE-2026-10003", "attacks", "2010-02-01"), ("CVE-2026-10003", "published", old)]
         root = self.feed("q=x&show=news,changed")[0]
-        self.assertEqual([g.text for g in root.iter("guid")], ["CVE-2026-10001-news", "CVE-2026-10003-attacks", "CVE-2026-10003-published"])
+        guids = [guid.text for guid in root.iter("guid")]
+        self.assertEqual(guids, ["CVE-2026-10001-news", "CVE-2026-10003-attacks", "CVE-2026-10003-published"])
         self.assertEqual(self.filter.asked, [("events", {"q": "x", "show": ["news"], "limit": 200})])
 
     def test_feed_is_safe_xml(self):
@@ -211,15 +288,12 @@ class Tests(unittest.TestCase):
 
     def test_feed_links_and_etag(self):
         self.filter.events = [("CVE-2026-10003", "published", now())]
-        def ask(**extra):
-            out = {}
-            body = b"".join(self.app({"REQUEST_METHOD": "GET", "PATH_INFO": "/feed", "QUERY_STRING": "q=old", **extra}, lambda s, h: out.update(status=s, **dict(h))))
-            return out, body.decode()
-        out, body = ask(HTTP_HOST="vulns.example", **{"wsgi.url_scheme": "https"})
+        visitor = {"HTTP_HOST": "vulns.example", "wsgi.url_scheme": "https"}
+        _, body, headers = self.get("/feed", "q=old", **visitor)
         self.assertIn("<link>https://vulns.example/cve/CVE-2026-10003</link>", body)
-        self.assertIn("http://localhost/cve/", ask(HTTP_HOST="a/<b>")[1])
-        again, body = ask(HTTP_HOST="vulns.example", HTTP_IF_NONE_MATCH=out["ETag"], **{"wsgi.url_scheme": "https"})
-        self.assertEqual((again["status"], body), ("304 Not Modified", ""))
+        self.assertIn("http://localhost/cve/", self.get("/feed", "q=old", HTTP_HOST="a/<b>")[1])
+        status, body, _ = self.get("/feed", "q=old", HTTP_IF_NONE_MATCH=headers["ETag"], **visitor)
+        self.assertEqual((status, body), (304, ""))
 
     def test_pages_point_to_the_feed(self):
         html = self.get("/", "q=old&show=exploited")[1]
@@ -228,12 +302,14 @@ class Tests(unittest.TestCase):
 
     def test_whats_changed(self):
         self.filter.since = now()
-        self.filter.found = [{"id": "CVE-2026-10001", "new": True}, {"id": "CVE-2026-10002", "rise": 15}, {"id": "CVE-2026-10003", "rise": 2}]
+        self.filter.found = [
+            {"id": "CVE-2026-10001", "new": True}, {"id": "CVE-2026-10002", "rise": 15}, {"id": "CVE-2026-10003", "rise": 2}]
         off = self.get("/")[1]
         self.assertIn("since yesterday: off", off)
         self.assertNotIn('class="tag"', off)
         html = self.get("/", "show=changed")[1]
-        for text in ("since yesterday: on", '<b class="tag">New</b> CVE-2026-10001', '<b class="tag">Up 15 points</b> CVE-2026-10002', "We started tracking"):
+        for text in ("since yesterday: on", "We started tracking",
+                     '<b class="tag">New</b> CVE-2026-10001', '<b class="tag">Up 15 points</b> CVE-2026-10002'):
             self.assertIn(text, html)
         self.assertEqual(html.count('class="tag"'), 2)
         self.assertIn('href="/feed?q=gizmo"', self.get("/", "q=gizmo&show=changed")[1])

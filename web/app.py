@@ -13,12 +13,18 @@ import argparse, collections, gzip, hashlib, json, logging, re, shlex, sqlite3, 
 from pathlib import Path
 from urllib.parse import parse_qs
 
+from cve_page import cve_page
 from data import Data, Filter, FilterError, state
 from feed import feed_page
-from pages import CACHE_SECONDS, CVE_RE, STATIC, TYPES, cve_page, list_page, message, missing, redirect, rules_page
+from layout import CACHE_SECONDS, STATIC, TYPES, message, missing, redirect
+from list_page import CVE_RE, list_page
+from rules_page import rules_page
 
 log = logging.getLogger("web")
-SECURITY = [("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),
+CACHED_PAGES = 1000
+# Sent with every answer. The pages have no scripts, so the browser is told to run none.
+SECURITY = [("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; "
+                                        "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),
             ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "strict-origin-when-cross-origin")]
 
 
@@ -29,37 +35,56 @@ def site_address(environ):
     return f"{'https' if environ.get('wsgi.url_scheme') == 'https' else 'http'}://{host}"
 
 
+def plain(text, cache="no-store"):
+    """A page of plain text, for programs."""
+    return "200 OK", [("Content-Type", "text/plain; charset=utf-8"), ("Cache-Control", cache)], text.encode()
+
+
+def health(site, db, _):
+    """For monitoring: shows that the data file can be read, and how fresh it is."""
+    return plain(f"scored {state(db, 'scored_at')}\n")
+
+
 class App:
+    """The website as a WSGI application, so any Python web server can run it."""
+
     def __init__(self, data, filter_command=None):
         self.data = Data(data)
         self.filter = Filter(filter_command, data) if filter_command else None
         self.cache, self.lock = collections.OrderedDict(), threading.Lock()
 
     def page(self, path, query, base=""):
+        """The page at an address, as (status, headers, body). base is the start of full links in a feed."""
         if path.startswith("/static/"):
-            name = path[8:]
+            # Only the names that were read at startup exist, so an address can't reach other files.
+            name = path.removeprefix("/static/")
             if name not in STATIC:
                 return missing()
             return "200 OK", [("Content-Type", TYPES[Path(name).suffix]), ("Cache-Control", "public, max-age=604800")], STATIC[name]
         if path == "/robots.txt":
-            return "200 OK", [("Content-Type", "text/plain"), ("Cache-Control", "public, max-age=3600")], b"User-agent: *\nDisallow: /*?\n"
-        cve = path[5:].upper() if path.startswith("/cve/") else ""
+            # Searches are endless, so keep robots out. They may fetch the style, whose address also has a question mark.
+            return plain("User-agent: *\nDisallow: /*?\nAllow: /static/\n", "public, max-age=3600")
+        params = {}
         if path in ("/", "/feed"):
             params = {k: v[0] for k, v in parse_qs(query[:2000], max_num_fields=20).items()}
-        if path == "/feed" and self.filter:
+        cve = path.removeprefix("/cve/").upper()
+
+        # Each page gets a key, under which it is cached, the function that makes it, and what that function needs.
+        if path == "/":
+            key, view, arg = (path, *(params.get(k, "") for k in ("q", "time", "show", "page"))), list_page, params
+        elif path == "/feed" and self.filter:
             key, view, arg = (path, base, params.get("q", ""), params.get("show", "")), feed_page, (base, params)
-        elif path == "/":
-            key, view, arg = ("/", *(params.get(k, "") for k in ("q", "time", "show", "page"))), list_page, params
         elif path == "/how-we-rank":
             key, view, arg = (path,), rules_page, None
-        elif CVE_RE.fullmatch(cve):
+        elif path == "/health":
+            key, view, arg = None, health, None
+        elif path.startswith("/cve/") and CVE_RE.fullmatch(cve):
             if path != "/cve/" + cve:
                 return redirect("/cve/" + cve)
             key, view, arg = (path,), cve_page, cve
-        elif path == "/health":
-            key, view, arg = None, lambda site, db, _: ("200 OK", [("Content-Type", "text/plain"), ("Cache-Control", "no-store")], f"scored {state(db, 'scored_at')}\n".encode()), None
         else:
             return missing()
+
         with self.lock:
             hit = self.cache.get(key)
         if hit and hit[0] > time.monotonic():
@@ -73,65 +98,72 @@ class App:
             with self.lock:
                 self.cache[key] = (time.monotonic() + CACHE_SECONDS, result)
                 self.cache.move_to_end(key)
-                while len(self.cache) > 1000:
+                while len(self.cache) > CACHED_PAGES:
                     self.cache.popitem(last=False)
         return result
 
-    def __call__(self, environ, start_response):
-        method, path = environ["REQUEST_METHOD"], environ.get("PATH_INFO") or "/"
+    def answer(self, method, path, environ):
+        """Like page(), but turns anything that goes wrong into a page that says so."""
+        if method not in ("GET", "HEAD"):
+            status, headers, body = message("405 Method Not Allowed", "Not allowed", "This site is read-only.")
+            return status, [*headers, ("Allow", "GET, HEAD")], body
         try:
-            if method not in ("GET", "HEAD"):
-                status, headers, body = message("405 Method Not Allowed", "Not allowed", "This site is read-only.")
-                headers = headers + [("Allow", "GET, HEAD")]
-            else:
-                status, headers, body = self.page(path, environ.get("QUERY_STRING", ""), site_address(environ))
+            return self.page(path, environ.get("QUERY_STRING", ""), site_address(environ))
         except FilterError as err:
             log.error("%s: %s", path, err)
-            status, headers, body = message("503 Service Unavailable", "Search isn't available right now", "Please try again in a minute.")
-            headers = headers + [("Retry-After", "60")]
+            problem = "Search isn't available right now", "Please try again in a minute."
         except (sqlite3.Error, OSError) as err:
             log.error("%s: %r", path, err)
-            status, headers, body = message("503 Service Unavailable", "Back soon", "The data can't be read right now. Please try again in a minute.")
-            headers = headers + [("Retry-After", "60")]
+            problem = "Back soon", "The data can't be read right now. Please try again in a minute."
         except ValueError as err:
             log.warning("%s: %r", path, err)
-            status, headers, body = message("400 Bad Request", "That didn't work", "The address has something in it that we can't read.")
+            return message("400 Bad Request", "That didn't work", "The address has something in it that we can't read.")
         except Exception:
             log.exception("%s failed", path)
-            status, headers, body = message("500 Internal Server Error", "Something went wrong", "The page couldn't be made. Please try again.")
-        headers = list(headers)
+            return message("500 Internal Server Error", "Something went wrong", "The page couldn't be made. Please try again.")
+        status, headers, body = message("503 Service Unavailable", *problem)
+        return status, [*headers, ("Retry-After", "60")], body
+
+    def __call__(self, environ, start_response):
+        method, path = environ["REQUEST_METHOD"], environ.get("PATH_INFO") or "/"
+        status, headers, body = self.answer(method, path, environ)
+        headers = [*headers, ("Vary", "Accept-Encoding"), *SECURITY]
         if path == "/feed" and status.startswith("200"):
             # Feed readers ask often, so tell them when nothing has changed instead of sending it all again.
             tag = f'W/"{hashlib.sha256(body).hexdigest()[:20]}"'
             headers.append(("ETag", tag))
             if tag in environ.get("HTTP_IF_NONE_MATCH", ""):
-                start_response("304 Not Modified", headers + [("Vary", "Accept-Encoding"), *SECURITY])
+                start_response("304 Not Modified", headers)
                 return [b""]
         if len(body) > 1000 and "gzip" in environ.get("HTTP_ACCEPT_ENCODING", "") and not path.endswith(".woff2"):
             body = gzip.compress(body, 5)
             headers.append(("Content-Encoding", "gzip"))
-        headers += [("Vary", "Accept-Encoding"), ("Content-Length", str(len(body))), *SECURITY]
+        headers.append(("Content-Length", str(len(body))))
         start_response(status, headers)
         return [b"" if method == "HEAD" else body]
 
 
 def main():
-    from waitress import serve
+    from waitress import serve  # only needed here, so another web server can run App without it
     chosen = json.loads(Path(__file__).with_name("settings.json").read_text())
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data", required=True)
-    ap.add_argument("--host", default=chosen["host"])
+    ap.add_argument("--data", required=True, help="the ranked data file")
+    ap.add_argument("--host", default=chosen["host"], help="address to answer on. 0.0.0.0 lets other computers in")
     ap.add_argument("--port", type=int, default=chosen["port"])
-    ap.add_argument("--filter", type=shlex.split, default=chosen["filter"], help="command that runs a filter")
+    ap.add_argument("--filter", type=shlex.split, default=chosen.get("filter"), help="command that runs a filter")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    logging.getLogger("waitress.queue").setLevel(logging.ERROR)
+    logging.getLogger("waitress.queue").setLevel(logging.ERROR)  # it warns whenever two visitors come at once
     app = App(a.data, a.filter)
     if app.filter:
-        app.filter.warm_up()
+        try:
+            app.filter.warm_up()
+        except OSError as err:
+            ap.error(f"the filter can't be started: {err}")
     log.info("showing %s on http://%s:%d", a.data, a.host, a.port)
+    # X-Forwarded-Proto may come from anyone, because it only decides between http and https in feed links.
     serve(app, host=a.host, port=a.port, threads=8, ident=None,
-          trusted_proxy="*", trusted_proxy_headers={"x-forwarded-proto"}, clear_untrusted_proxy_headers=True)  # only decides http or https in feed links
+          trusted_proxy="*", trusted_proxy_headers={"x-forwarded-proto"}, clear_untrusted_proxy_headers=True)
 
 
 if __name__ == "__main__":

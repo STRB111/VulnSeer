@@ -9,24 +9,47 @@ from pathlib import Path
 from urllib.parse import quote
 
 HERE = Path(__file__).parent
-TIME = "{0} IS NOT NULL AND {0}!='' AND (julianday({0}) IS NULL OR {0} NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*')"
-ROWS = [  # table, what is wrong, SQL that finds it
-    ("cves", "id isn't a CVE number in capitals", "id NOT GLOB 'CVE-[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]*' OR substr(id,10) GLOB '*[^0-9]*' OR length(id)>28 OR id IS NULL"),
-    ("cves", "score isn't a number from 0 to 100", "typeof(score) NOT IN ('real','integer') OR score NOT BETWEEN 0 AND 100"),
-    ("cves", "cvss isn't NULL or a number from 0 to 10", "cvss IS NOT NULL AND (typeof(cvss) NOT IN ('real','integer') OR cvss NOT BETWEEN 0 AND 10)"),
-    ("cves", "the parts don't add up to the score", "severity_pts IS NOT NULL AND abs(coalesce(severity_pts,0)+coalesce(usage_pts,0)+coalesce(publicity_pts,0)+coalesce(prevalence_pts,0)-score)>0.05"),
+FORMAT = "1"
+ANSWER_SECONDS = 10  # as long as the webpage waits
+
+# SQL that is true when a column holds text that isn't a time or date. Missing values are allowed.
+NOT_A_TIME = ("{0} IS NOT NULL AND {0}!='' AND (julianday({0}) IS NULL"
+              " OR {0} NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*')")
+TIME_COLUMNS = [("cves", "published"), ("cves", "updated"), ("kev", "added"), ("kev", "due"), ("news", "published"), ("sources", "last_ok")]
+
+# What can be wrong with a row: table, what to say, and SQL that finds the rows
+MISTAKES = [
+    ("cves", "id isn't a CVE number in capitals",
+     "id IS NULL OR id NOT GLOB 'CVE-[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]*' OR substr(id,10) GLOB '*[^0-9]*' OR length(id)>28"),
+    ("cves", "score isn't a number from 0 to 100",
+     "typeof(score) NOT IN ('real','integer') OR score NOT BETWEEN 0 AND 100"),
+    ("cves", "cvss isn't NULL or a number from 0 to 10",
+     "cvss IS NOT NULL AND (typeof(cvss) NOT IN ('real','integer') OR cvss NOT BETWEEN 0 AND 10)"),
+    ("cves", "the parts don't add up to the score",  # each part is rounded, so allow a small difference
+     "severity_pts IS NOT NULL AND abs(severity_pts + coalesce(usage_pts,0) + coalesce(publicity_pts,0) + coalesce(prevalence_pts,0) - score) > 0.05"),
     ("cves", "exploitation isn't active, poc, none or NULL", "exploitation NOT IN ('active','poc','none')"),
     ("cves", "automatable isn't yes, no or NULL", "automatable NOT IN ('yes','no')"),
     ("cves", "published is missing", "published IS NULL OR published=''"),
-    ("epss", "probability or percentile isn't from 0 to 1", "probability IS NULL OR percentile IS NULL OR probability NOT BETWEEN 0 AND 1 OR percentile NOT BETWEEN 0 AND 1"),
-    ("news", "url doesn't start with https://", "url NOT LIKE 'https://%' OR url IS NULL"),
-    ("news_cves", "the story isn't in news", "NOT EXISTS(SELECT 1 FROM news n WHERE n.source=news_cves.source AND n.key=news_cves.key)"),
-    *[(t, f"{c} isn't a time or date", TIME.format(c)) for t, c in (("cves", "published"), ("cves", "updated"), ("kev", "added"), ("kev", "due"), ("news", "published"), ("sources", "last_ok"))]]
+    ("epss", "probability or percentile isn't from 0 to 1",
+     "coalesce(probability,-1) NOT BETWEEN 0 AND 1 OR coalesce(percentile,-1) NOT BETWEEN 0 AND 1"),
+    ("news", "url doesn't start with https://", "url IS NULL OR url NOT LIKE 'https://%'"),
+    ("news_cves", "the story isn't in news",
+     "NOT EXISTS(SELECT 1 FROM news n WHERE n.source=news_cves.source AND n.key=news_cves.key)"),
+    *[(table, f"{column} isn't a time or date", NOT_A_TIME.format(column)) for table, column in TIME_COLUMNS]]
+# The column that names a row, to give an example. Tables not listed here have an id.
+NAMES = {"news": "key", "news_cves": "cve", "sources": "name"}
+
+
+def read_only(path):
+    return sqlite3.connect(f"file:{quote(str(Path(path).resolve()))}?mode=ro", uri=True)
 
 
 def columns(db):
-    tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-    return {t: {r[1] for r in db.execute(f"SELECT * FROM pragma_table_info('{t}')")} for t in tables if t.isidentifier()}
+    """The tables in a database, and the names of the columns in each."""
+    found = {}
+    for table, column in db.execute("SELECT m.name, c.name FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type='table'"):
+        found.setdefault(table, set()).add(column)
+    return found
 
 
 def check_data(path):
@@ -35,7 +58,7 @@ def check_data(path):
         return [f"there is no file at {path}"]
     wanted = sqlite3.connect(":memory:")
     wanted.executescript((HERE / "schema.sql").read_text())
-    db = sqlite3.connect(f"file:{quote(str(Path(path).resolve()))}?mode=ro", uri=True)
+    db = read_only(path)
     try:
         have, wrong = columns(db), []
         for table, names in columns(wanted).items():
@@ -45,17 +68,17 @@ def check_data(path):
                 wrong.append(f"table {table} has no column {', '.join(sorted(names - have[table]))}")
         if wrong:
             return wrong
-        for table, what, sql in ROWS:
-            n, example = db.execute(f"SELECT count(*), min({'cve' if table == 'news_cves' else 'key' if table == 'news' else 'name' if table == 'sources' else 'id'}) FROM {table} WHERE {sql}").fetchone()
+        for table, what, sql in MISTAKES:
+            n, example = db.execute(f"SELECT count(*), min({NAMES.get(table, 'id')}) FROM {table} WHERE {sql}").fetchone()
             if n:
                 wrong.append(f"{table}: {what} in {n:,} rows, such as {example}")
         state = dict(db.execute("SELECT key,value FROM state"))
-        if str(state.get("format")) != "1":
-            wrong.append("state: format must be 1")
+        if str(state.get("format")) != FORMAT:
+            wrong.append(f"state: format must be {FORMAT}")
         for key in ("scored_at", "rules"):
             if not state.get(key):
                 wrong.append(f"state: {key} is missing")
-        if state.get("scored_at") and db.execute(f"SELECT {TIME.format('?1')}", (state["scored_at"],)).fetchone()[0]:
+        if state.get("scored_at") and db.execute(f"SELECT {NOT_A_TIME.format('?1')}", (state["scored_at"],)).fetchone()[0]:
             wrong.append("state: scored_at isn't a time")
         if "settings" in state:
             try:
@@ -71,11 +94,13 @@ def check_data(path):
 
 
 def check_filter(command, path, patience=120):
-    """Everything wrong with a filter's answers about a data file."""
-    db = sqlite3.connect(f"file:{quote(str(Path(path).resolve()))}?mode=ro", uri=True)
+    """Everything wrong with a filter's answers about a data file. patience is how long it may take to prepare, in seconds."""
+    # Work out the right answers from the data file first.
+    db = read_only(path)
     scores = dict(db.execute("SELECT id,score FROM cves"))
-    facts = {"exploited": "SELECT id FROM cves WHERE exploitation='active' UNION SELECT id FROM kev", "unscored": "SELECT id FROM cves WHERE cvss IS NULL"}
-    facts = {k: {r[0] for r in db.execute(sql)} & set(scores) for k, sql in facts.items()}
+    ids_from = lambda sql: {r[0] for r in db.execute(sql)} & set(scores)
+    facts = {"exploited": ids_from("SELECT id FROM cves WHERE exploitation='active' UNION SELECT id FROM kev"),
+             "unscored": ids_from("SELECT id FROM cves WHERE cvss IS NULL")}
     db.close()
     process = subprocess.Popen([*command, str(Path(path).resolve())], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     lines, wrong = queue.Queue(), []
@@ -92,11 +117,11 @@ def check_filter(command, path, patience=120):
         try:
             process.stdin.write(json.dumps(question).encode() + b"\n")
             process.stdin.flush()
-            line = lines.get(timeout=10)
+            line = lines.get(timeout=ANSWER_SECONDS)
         except (OSError, queue.Empty):
             line = None
         if line is None:
-            raise EOFError(f"no answer to {json.dumps(question)} within 10 seconds")
+            raise EOFError(f"no answer to {json.dumps(question)} within {ANSWER_SECONDS} seconds")
         answer = json.loads(line)
         if not isinstance(answer, dict):
             raise ValueError(f"the answer to {json.dumps(question)} isn't an object")
@@ -143,8 +168,10 @@ def check_filter(command, path, patience=120):
         problem = shape(answer, {"id": str, "kind": str, "at": str})
         if not problem and any(i["kind"] not in ("published", "attacks", "news") for i in answer["items"]):
             problem = "unknown kind"
-        if not problem and [i["at"] for i in answer["items"]] != sorted((i["at"] for i in answer["items"]), reverse=True):
-            problem = "the newest don't come first"
+        if not problem:
+            times = [i["at"] for i in answer["items"]]
+            if times != sorted(times, reverse=True):
+                problem = "the newest don't come first"
         if problem:
             wrong.append(f"events: {problem}")
         if "error" not in ask(ask="something else"):
@@ -169,6 +196,7 @@ def check_filter(command, path, patience=120):
 
 
 def shape(answer, fields):
+    """What is wrong with the form of an answer, or None. fields are the names in each item and their types."""
     if "error" in answer:
         return f"it says {answer['error']!r}"
     if not isinstance(answer.get("items"), list):
@@ -183,7 +211,8 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "data":
         wrong = check_data(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "filter":
-        wrong = [f"the data file itself: {w}" for w in check_data(sys.argv[3])] or check_filter(shlex.split(sys.argv[2]), sys.argv[3])
+        command, path = shlex.split(sys.argv[2]), sys.argv[3]
+        wrong = [f"the data file itself: {w}" for w in check_data(path)] or check_filter(command, path)
     else:
         sys.exit(__doc__)
     print("\n".join(wrong) if wrong else "Everything fits.")

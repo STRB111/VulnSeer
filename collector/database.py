@@ -1,10 +1,14 @@
 """The data file that the collector fills. format/schema.sql explains the tables that other components read."""
-import datetime as dt, sqlite3
+import datetime as dt
+import sqlite3
 
 UTC = dt.timezone.utc
 
-
 FORMAT = "1"  # raise this when a change to the tables would break a filter or webpage that reads them
+# pending, pages and installs, and the extra columns of cves and sources, are only for the collector itself:
+#   installs  how many people use a package; cves.ecosystem and cves.package say which one a CVE is about
+#   pending   changed CVEs that still have to be downloaded, and how often that has failed
+#   pages     advisories that were already read today
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cves(
   id TEXT PRIMARY KEY, title TEXT, vendor TEXT, product TEXT, description TEXT,
@@ -13,15 +17,19 @@ CREATE TABLE IF NOT EXISTS cves(
   score REAL, severity_pts REAL, usage_pts REAL, publicity_pts REAL,
   prevalence_pts REAL, prevalence_note TEXT);
 CREATE INDEX IF NOT EXISTS cves_score ON cves(score DESC);
-CREATE TABLE IF NOT EXISTS kev(id TEXT PRIMARY KEY, name TEXT, added TEXT, due TEXT, ransomware TEXT, action TEXT);
+CREATE TABLE IF NOT EXISTS kev(
+  id TEXT PRIMARY KEY, name TEXT, added TEXT, due TEXT, ransomware TEXT, action TEXT);
 CREATE TABLE IF NOT EXISTS epss(id TEXT PRIMARY KEY, probability REAL, percentile REAL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS news(source TEXT, key TEXT, title TEXT, url TEXT, votes INTEGER, published TEXT, PRIMARY KEY(source, key));
+CREATE TABLE IF NOT EXISTS news(
+  source TEXT, key TEXT, title TEXT, url TEXT, votes INTEGER, published TEXT, PRIMARY KEY(source, key));
 CREATE TABLE IF NOT EXISTS news_cves(source TEXT, key TEXT, cve TEXT, PRIMARY KEY(source, key, cve));
 CREATE INDEX IF NOT EXISTS news_cves_cve ON news_cves(cve);
-CREATE TABLE IF NOT EXISTS installs(ecosystem TEXT, package TEXT, count INTEGER, PRIMARY KEY(ecosystem, package)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS installs(
+  ecosystem TEXT, package TEXT, count INTEGER, PRIMARY KEY(ecosystem, package)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS pending(id TEXT PRIMARY KEY, updated TEXT, tries INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS pages(url TEXT PRIMARY KEY, checked TEXT);
-CREATE TABLE IF NOT EXISTS sources(name TEXT PRIMARY KEY, last_try TEXT, last_ok TEXT, last_error TEXT, note TEXT, title TEXT, url TEXT, used_for TEXT);
+CREATE TABLE IF NOT EXISTS sources(
+  name TEXT PRIMARY KEY, last_try TEXT, last_ok TEXT, last_error TEXT, note TEXT, title TEXT, url TEXT, used_for TEXT);
 CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -31,17 +39,20 @@ def now():
 
 
 def iso(t):
+    """A time as text in the form the data file uses: 2026-12-24T02:06:28Z."""
     return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def parse_time(s):
+    """The opposite of iso. Text without a time zone is taken as UTC."""
     t = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
     return t if t.tzinfo else t.replace(tzinfo=UTC)
 
 
 def open_db(path):
+    """Open the data file, and create or upgrade it if needed."""
     db = sqlite3.connect(path, timeout=30)
-    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA journal_mode=WAL")  # lets others read while the collector writes
     db.execute("PRAGMA synchronous=NORMAL")
     db.executescript(SCHEMA)
     upgrade(db)
