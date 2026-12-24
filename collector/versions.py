@@ -82,10 +82,12 @@ def read_product(product):
 
 
 def read_affected(boxes):
-    """The affected products of a CVE, from the containers of its record. Empty if none of them gives any versions.
+    """The affected products of a CVE, from the containers of its record. Empty if none of them says anything of use.
 
     The first container that has versions counts, so the organization that reported the CVE goes before anyone else.
+    If none has any, products with a number in their name are used, such as "Windows 10 Version 1903".
     """
+    named = []
     for box in boxes:
         merged = {}  # records can repeat a product, for example once for each platform
         for product in box.get("affected") or []:
@@ -98,7 +100,8 @@ def read_affected(boxes):
         if any(affected or unaffected or others == "affected" for *_, affected, unaffected, others in rows):
             # Best first: products with affected versions, and numbers before commits
             return sorted(rows, key=lambda row: (not row[3] and row[5] != "affected", bool(GIT_RE.search(" ".join(row[3])))))
-    return []
+        named = named or [row for row in rows if row[1] and row[5] is None]
+    return named if any(re.search(r"\d", row[1]) for row in named) else []
 
 
 def cut(text, length):
@@ -111,6 +114,9 @@ def summary(rows):
         return ""
     _, name, package, affected, unaffected, others = rows[0]
     name = cut(name or package, SHORT_NAME)
+    if not any(row[3] or row[4] or row[5] for row in rows):
+        more = len(rows) - 1
+        return f"{name}, versions not given" + (f" (and {more} more product{'s' if more > 1 else ''})" if more else "")
     if not affected and others != "affected":
         return f"{name} (only unaffected versions are listed)".strip()
     products = {row[:3] for row in rows if row[3] or row[5] == "affected"}
