@@ -57,21 +57,33 @@ Both descriptions are format 1. If a change would break existing parts, raise th
 
 ## Install on a server
 
-On Debian, as root, install the parts you want, in this order:
+This needs Debian 13 or a similar system with systemd and Python. The filter also needs SQLite 3.43 or newer. As root, install all three parts and connect them:
+
+    sh install.sh
+
+Or install only the parts you want:
 
     sh collector/install.sh
     sh filter/install.sh
     sh web/install.sh
 
-This sets up the systemd services `vulnrank` (the collector) and `vulnweb` (the website). Run the same scripts to update. Existing settings in `/opt/vulnrank/settings.json` and `/opt/vulnweb/settings.json` are kept.
+Run the same scripts to update. They are short, so you can read what they do first. This is what they add:
 
-To let other computers reach the website, and to give it search, edit `/opt/vulnweb/settings.json` and run `systemctl restart vulnweb`:
+| Part | Program and settings | Data | Service and user |
+| --- | --- | --- | --- |
+| Collector | `/opt/vulnrank` | `/var/lib/vulnrank` | `vulnrank` |
+| Filter | `/opt/vulnfilter` | None of its own | None, the website starts it |
+| Website | `/opt/vulnweb` | `/var/lib/vulnweb`, for the search index | `vulnweb` |
 
-    {
-      "host": "0.0.0.0",
-      "port": 8080,
-      "filter": ["python3", "/opt/vulnfilter/filter.py", "--index", "/var/lib/vulnweb/filter.db", "answer"]
-    }
+The website script also installs `python3-waitress` if it's missing. An update keeps your data and both `settings.json` files.
+
+The website is at http://127.0.0.1:8080, and only that computer can open it. To let other computers in, set `host` to `0.0.0.0` in `/opt/vulnweb/settings.json` and run `systemctl restart vulnweb`.
+
+A website installed with its own script has no search. To add it, install the filter and set this in the same file:
+
+    "filter": ["/usr/bin/python3", "/opt/vulnfilter/filter.py", "--index", "/var/lib/vulnweb/filter.db", "answer"]
+
+To show a data file from somewhere else than the collector here, run `systemctl edit --full vulnweb` and change the path after `--data`. An update puts the original path back.
 
 ## Sources
 
