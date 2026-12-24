@@ -6,7 +6,9 @@
   filter.py answer DATA   read questions from standard input and write answers to standard output, one JSON object
                           a line. This is how a webpage uses the filter. See format/filter.schema.json.
 
-It keeps a search index next to the data file, or wherever --index says. The first run takes a while to build it.
+It keeps a search index next to the data file, or wherever --index says. Building it takes about 10 seconds the first
+time. After that only what changed is updated. Needs SQLite 3.43 or newer, which Python brings along or takes from the
+system.
 """
 import argparse, json, logging, sqlite3, sys, threading, time
 from contextlib import closing
@@ -14,11 +16,12 @@ from contextlib import closing
 from index import open_index, read_only, sync
 from search import MOST, SHOW, TIMES, answer
 
-CHECK_SECONDS = 5
+CHECK_SECONDS = 5  # how often to look whether the data file has been scored again
 log = logging.getLogger("filter")
 
 
 def reply(db, line):
+    """The answer to one line of input. Every line gets one, because the webpage counts on it."""
     try:
         return answer(db, json.loads(line))
     except (ValueError, LookupError) as err:
@@ -29,14 +32,15 @@ def reply(db, line):
 
 
 def keep_current(data, index):
-    said = None
+    """Keep the index up to date for as long as the program runs. Meant for a thread of its own."""
+    said = None  # the last problem that was logged, so that it isn't repeated every few seconds
     while True:
         try:
             began = time.monotonic()
             if sync(data, index):
                 log.info("index brought up to date in %.1fs", time.monotonic() - began)
             said = None
-        except (sqlite3.Error, OSError, ValueError) as err:
+        except Exception as err:  # giving up on any error would leave the answers silently out of date
             if str(err) != said:
                 log.warning("couldn't update the index, will keep trying: %s", err)
             said = str(err)
@@ -44,6 +48,7 @@ def keep_current(data, index):
 
 
 def answer_lines(data, index):
+    """Answer questions from standard input until it closes. Until the first index is ready, the answer is an error."""
     with closing(open_index(index)) as db:
         threading.Thread(target=keep_current, args=(data, index), daemon=True).start()
         for line in sys.stdin.buffer:
@@ -52,16 +57,23 @@ def answer_lines(data, index):
 
 
 def find(a, index):
+    """Print the CVEs that match the options in a."""
     sync(a.data, index)
+    question = {"ask": "search", "q": " ".join(a.words), "time": a.time, "show": a.show,
+                "limit": a.limit, "offset": a.offset}
     with closing(open_index(index)) as db:
-        found = answer(db, {"ask": "search", "q": " ".join(a.words), "time": a.time, "show": a.show, "limit": a.limit, "offset": a.offset})
+        found = answer(db, question)
     if a.json:
         print(json.dumps(found, indent=2))
         return
+    # The index has no text to show, so that comes from the data file. A title can be missing, see format/schema.sql.
+    details = """SELECT c.score, coalesce(nullif(c.title,''), nullif(k.name,''), c.description, '')
+        FROM cves c LEFT JOIN kev k ON k.id=c.id WHERE c.id=?"""
     with closing(sqlite3.connect(read_only(a.data), uri=True)) as data:
         for item in found["items"]:
-            score, title, text = data.execute("SELECT score,title,description FROM cves WHERE id=?", (item["id"],)).fetchone()
-            title = " ".join((title or text or "").split())
+            # The collector may have removed a CVE since the search
+            score, title = data.execute(details, (item["id"],)).fetchone() or (0, "")
+            title = " ".join(title.split())
             title = "".join(c for c in title if c.isprintable())  # no terminal control codes
             print(f"{score or 0:5.1f}  {item['id']:<16}  {title[:90]}")
     print(f"{len(found['items'])} of {found['total']:,} matches", file=sys.stderr)
@@ -83,10 +95,11 @@ def main():
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s filter: %(message)s", stream=sys.stderr)
     index = a.index or f"{a.data}.filter.db"
-    if a.command == "answer":
-        return answer_lines(a.data, index)
     try:
-        find(a, index)
+        if a.command == "answer":
+            answer_lines(a.data, index)
+        else:
+            find(a, index)
     except (sqlite3.Error, OSError, ValueError, LookupError) as err:
         sys.exit(f"filter: {err}")
 
