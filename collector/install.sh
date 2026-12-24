@@ -15,7 +15,7 @@ id vulnrank >/dev/null 2>&1 ||
 
 # 3. Copy the program.
 install -d /opt/vulnrank
-install -m 644 collector.py database.py ranker.py sources.py product_estimates.json /opt/vulnrank/
+install -m 644 collector.py database.py ranker.py sources.py versions.py product_estimates.json /opt/vulnrank/
 [ -e /opt/vulnrank/settings.json ] || install -m 644 settings.json /opt/vulnrank/
 
 # 4. Start it now, and whenever the computer starts. The service makes /var/lib/vulnrank for the data.
