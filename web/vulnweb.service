@@ -4,7 +4,8 @@ After=network.target vulnrank.service
 
 [Service]
 User=vulnweb
-ExecStart=/usr/bin/python3 /opt/vulnweb/app.py --db /var/lib/vulnrank/vulnrank.db --settings /opt/vulnrank/settings.json --port 8080
+StateDirectory=vulnweb
+ExecStart=/usr/bin/python3 /opt/vulnweb/app.py --data /var/lib/vulnrank/vulnrank.db
 Restart=always
 RestartSec=5
 MemoryMax=1G
