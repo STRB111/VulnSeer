@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 
 from data import news_days, rows_by_id, settings, state
 from layout import PARTS, SITE, bar, layout, ok, redirect
-from text import ago, e, explained, name_of, now, parse_time, plural, why
+from text import affects, ago, e, explained, name_of, now, parse_time, plural, why
 
 PER_PAGE = 50
 COUNT_CAP = 10_000  # above this the page says "more than"
@@ -108,8 +108,9 @@ def change_label(item):
 
 def list_item(number, row, label):
     tag = f'<b class="tag">{label}</b> ' if label else ""
+    versions = f'<span class="why">{e(affects(row))}</span>' if affects(row) else ""
     return f"""<li><span class="rk">{number:,}</span><span class="sc num">{row['score'] or 0:.0f}</span>
-<span><a class="ti" href="/cve/{e(row['id'])}">{e(name_of(row))}</a><span class="why">{tag}{e(why(row))}</span></span>{bar(row)}</li>"""
+<span><a class="ti" href="/cve/{e(row['id'])}">{e(name_of(row))}</a><span class="why">{tag}{e(why(row))}</span>{versions}</span>{bar(row)}</li>"""
 
 
 def nothing_found(q, window, filters, searching):

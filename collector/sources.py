@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from database import UTC, get_state, iso, now, parse_time, set_state
+from versions import read_affected, summary, to_save
 
 CVE_FILES = "https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/"
 CVE_RELEASES = "https://github.com/CVEProject/cvelistV5/releases/download/"
@@ -134,15 +135,19 @@ def best_rating(metrics):
 
 
 def parse_cve(rec):
-    """Turn a CVE record into a row for save_cves, or None if the CVE isn't published (it was rejected or reserved)."""
+    """Turn a CVE record into a row for save_cves, or None if the CVE isn't published (it was rejected or reserved).
+
+    The last value isn't for the cves table: it is the list of affected products, for the affected table.
+    """
     meta = rec["cveMetadata"]
     if meta.get("state") != "PUBLISHED":
         return None
     # "cna" is what the organization that reported the CVE wrote. "adp" is what others, mostly CISA, added later.
     cna = rec["containers"]["cna"]
+    boxes = [cna, *rec["containers"].get("adp", [])]
     cvss = version = by = None
     ssvc = {}  # CISA's answers about the CVE, such as {"Exploitation": "poc", "Automatable": "no"}
-    for box in [cna] + rec["containers"].get("adp", []):
+    for box in boxes:
         metrics = box.get("metrics", [])
         rating = best_rating(metrics)
         if rating and cvss is None:  # the first rating counts, so the reporter's own goes before anyone else's
@@ -157,6 +162,7 @@ def parse_cve(rec):
     description = next((d.get("value", "") for d in cna.get("descriptions", [])
                         if d.get("lang", "").lower().startswith("en")), "")
     ecosystem, package = find_package(affected)
+    versions = read_affected(boxes)
     return (
         meta["cveId"],
         (cna.get("title") or "").strip(),
@@ -172,22 +178,28 @@ def parse_cve(rec):
         (ssvc.get("Automatable") or "").lower() or None,
         ecosystem,
         package,
+        summary(versions),
+        versions,
     )
 
 
 CVE_COLUMNS = ("id", "title", "vendor", "product", "description", "published", "updated", "cvss", "cvss_version",
-               "cvss_by", "exploitation", "automatable", "ecosystem", "package")  # in the order of parse_cve
+               "cvss_by", "exploitation", "automatable", "ecosystem", "package", "versions")  # in the order of parse_cve
 SAVE_CVE = (f"INSERT INTO cves({','.join(CVE_COLUMNS)}) VALUES({','.join('?' * len(CVE_COLUMNS))}) "
             f"ON CONFLICT(id) DO UPDATE SET {','.join(f'{c}=excluded.{c}' for c in CVE_COLUMNS[1:])}")
 
 
 def save_cves(db, rows):
     """Add or update CVEs. Their scores stay as they are until the next rescore."""
-    db.executemany(SAVE_CVE, rows)
+    db.executemany(SAVE_CVE, [row[:-1] for row in rows])
+    db.executemany("DELETE FROM affected WHERE cve=?", [(row[0],) for row in rows])
+    db.executemany("INSERT INTO affected VALUES(?,?,?,?,?,?,?,?)",
+                   [(row[0], n, *product) for row in rows for n, product in enumerate(to_save(row[-1]))])
 
 
 def delete_cves(db, ids):
-    db.executemany("DELETE FROM cves WHERE id=?", [(i,) for i in ids])
+    for table, column in (("cves", "id"), ("affected", "cve")):
+        db.executemany(f"DELETE FROM {table} WHERE {column}=?", [(i,) for i in ids])
 
 
 def open_full_download():
@@ -560,7 +572,7 @@ SOURCES = {
 }
 # How a webpage can present each source: name, address, what it is used for
 ABOUT = {
-    "cve": ("CVE List", "https://www.cve.org/", "CVE details, severity ratings and signs of attack"),
+    "cve": ("CVE List", "https://www.cve.org/", "CVE details, affected versions, severity ratings and signs of attack"),
     "kev": ("CISA known exploited list", "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
             "Confirmed attacks and what to do"),
     "metasploit": ("Metasploit", "https://github.com/rapid7/metasploit-framework", "Ready-made exploits"),

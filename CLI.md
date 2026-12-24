@@ -15,9 +15,10 @@ Requires Python with SQLite 3.43+. Run from the repository folder. `--help` work
     python3 filter/filter.py find vulnseer.db --show exploited --time 30d
     python3 filter/filter.py find vulnseer.db --terms products.txt
 
-Output is score, CVE and title:
+Output is score, CVE and title, then the affected versions, shortened if there are many:
 
      90.0  CVE-2021-44228    Apache Log4j2 JNDI features do not protect against attacker controlled LDAP and other JNDI
+                             Affects: Apache Log4j2 >= 2.0-beta9, < 2.3.1; >= 2.4, < 2.12.2; >= 2.13.0, < 2.15.0
 
 | Option | Effect |
 | --- | --- |
@@ -25,11 +26,15 @@ Output is score, CVE and title:
 | `--time` | `30d`, `1y` or `all` (default): published, added to CISA's exploited list or in the news within that time |
 | `--terms FILE` | One search per line, any of which may match. `#` starts a comment line |
 | `--limit`, `--offset` | Page through results: 20 by default, 200 at most |
-| `--json` | IDs, the total and score rises, without scores or titles |
+| `--json` | IDs, the total, score rises and every affected and unaffected version, without scores or titles |
 
 Only the IDs, for scripts:
 
     python3 filter/filter.py find vulnseer.db --show exploited --json | jq -r '.items[].id'
+
+Every affected version of one CVE:
+
+    python3 filter/filter.py find vulnseer.db CVE-2021-44228 --json | jq '.items[0].affected'
 
 The search index is written to `vulnseer.db.filter.db`. To put it elsewhere, give `--index` before `find`:
 

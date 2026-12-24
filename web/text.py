@@ -93,6 +93,13 @@ def why(row):
     return ", ".join(out)
 
 
+def affects(row):
+    """The affected versions in one line, for lists and feeds."""
+    if row["versions"] is None:
+        return ""  # the collector hasn't read them yet
+    return f"Affects {row['versions']}" if row["versions"] else "Affected versions not given"
+
+
 def rating_word(score):
     """The official CVSS word for a rating."""
     return next((word for word, least in (("critical", 9), ("high", 7), ("medium", 4), ("low", 0.1)) if score >= least), "none")

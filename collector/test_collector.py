@@ -13,6 +13,7 @@ import collector
 import database
 import ranker
 import sources
+import versions
 
 CFG = json.loads(Path(__file__).with_name("settings.json").read_text())
 
@@ -215,7 +216,7 @@ class Tests(unittest.TestCase):
                 sources.register_sources(db)
                 self.assertEqual(db.execute("SELECT title,score FROM cves").fetchall(), [("kept", 50)])
                 self.assertEqual(db.execute("SELECT title,last_ok FROM sources WHERE name='cve'").fetchone(), ("CVE List", "2026-12-01T00:00:00Z"))
-                self.assertEqual(database.get_state(db, "cve_cursor"), "x")
+                self.assertIsNone(database.get_state(db, "cve_cursor"))  # it has no versions yet, so it is loaded again
                 self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE name LIKE 'cves_fts%' OR name IN ('rises','cves_activity')").fetchall(), [])
                 db.close()
 
@@ -236,6 +237,79 @@ class Tests(unittest.TestCase):
         with mock.patch.object(collector, "update", fake):
             collector.first_updates(None, CFG, waits=(0, 0, 0))
         self.assertEqual(calls, [*sources.SOURCES, "cve", "cve"])
+
+    def test_version_ranges(self):
+        for entry, text in (
+                ({"version": "1.2"}, "1.2"), ({"version": "n/a"}, ""), ({"version": "*"}, "all versions"), ({}, ""),
+                ({"version": "0", "lessThan": "2"}, "< 2"), ({"version": "unspecified", "lessThanOrEqual": "2"}, "<= 2"),
+                ({"version": "1", "lessThan": "2"}, ">= 1, < 2"), ({"version": "1", "lessThanOrEqual": "*"}, ">= 1"),
+                ({"version": "0", "lessThan": "*"}, "all versions"), ({"version": "2", "lessThanOrEqual": "2"}, "2"),
+                ({"version": "2", "lessThan": "2"}, "< 2"), ({"version": "6.1.5", "lessThanOrEqual": "6.1.*"}, ">= 6.1.5, <= 6.1.*"),
+                ({"version": "< 3", "lessThan": "3"}, "< 3"), ({"version": 7}, "7")):
+            self.assertEqual(versions.version_range(entry), text, entry)
+
+    def test_changes_inside_a_range(self):
+        def read(entry, *changes):
+            changes = [{"at": at, "status": status} for at, status in changes]
+            return versions.read_product({"versions": [{"status": "affected", **entry, "changes": changes}]})[3:5]
+        # Back and forth: each change starts a new range
+        self.assertEqual(read({"version": "2.0", "lessThan": "log4j-core*"}, ("2.3", "unaffected"), ("2.4", "affected"), ("2.15", "unaffected")),
+                         ([">= 2.0, < 2.3", ">= 2.4, < 2.15"], [">= 2.3, < 2.4", ">= 2.15"]))
+        self.assertEqual(read({"version": "1", "lessThan": "3"}, ("1.5", "unaffected"), ("2", "affected")),
+                         ([">= 1, < 1.5", ">= 2, < 3"], [">= 1.5, < 2"]))
+        # Fixes for several branches: what lies between them stays affected
+        self.assertEqual(read({"version": "1", "lessThan": "3"}, ("1.5", "unaffected"), ("2.5", "unaffected")),
+                         ([">= 1, < 3"], ["1.5 (fix)", "2.5 (fix)"]))
+        self.assertEqual(read({"version": "n/a", "lessThanOrEqual": "1.5"}, ("1.6", "unaffected")), (["<= 1.5"], ["1.6 (fix)"]))
+
+    def test_affected_products(self):
+        product = lambda name, *entries, **more: {
+            "product": name, "versions": [{"version": v, "status": s} for v, s in entries], **more}
+        read = lambda *boxes: versions.read_affected([{"affected": box} for box in boxes])
+        commit = "6140be90ec70c39fa844741ca3cc807dd0866394"
+        linux = read([product("Linux", (commit, "affected"), defaultStatus="unaffected"),
+                      {"product": "Linux", "defaultStatus": "affected", "versions": [
+                          {"version": "5.3", "status": "affected"}, {"version": "0", "lessThan": "5.3", "status": "unaffected"},
+                          {"version": "6.1.5", "lessThanOrEqual": "6.1.*", "status": "unaffected"}]}])
+        self.assertEqual(linux[0], ("", "Linux", "", [">= 5.3"], ["< 5.3", ">= 6.1.5, <= 6.1.*"], "affected"))
+        self.assertEqual(versions.summary(linux), "Linux >= 5.3, with exceptions")
+        # A record without versions has none, unless someone added them later
+        nothing = [product("n/a", ("n/a", "affected"))]
+        self.assertEqual((read(nothing), read(), versions.summary([])), ([], [], ""))
+        self.assertEqual(versions.summary(read(nothing, [product("X", ("1", "affected"))])), "X 1")
+        # Repeats are joined, and long lists are cut in the summary only
+        many = read([product("X", *((f"{n}.0", "affected") for n in range(100))), product("X", ("0.0", "affected")), product("Y", ("1", "affected"))])
+        self.assertEqual([len(row[3]) for row in many], [100, 1])
+        self.assertRegex(versions.summary(many), r"^X 0\.0; 1\.0; .* \(and \d+ more versions, 1 more product\)$")
+        self.assertLess(len(versions.summary(many)), 210)
+        self.assertEqual(versions.summary(read([product("X", defaultStatus="affected")])), "X all versions")
+        self.assertEqual(versions.summary(read([product("X", ("1", "unaffected"))])), "X (only unaffected versions are listed)")
+
+    def test_versions_are_saved_replaced_and_deleted(self):
+        db = sqlite3.connect(":memory:")
+        db.executescript(database.SCHEMA)
+        for version in ("1", "2"):
+            sources.save_cves(db, [sources.parse_cve({"cveMetadata": {"cveId": "CVE-2026-0001", "state": "PUBLISHED"}, "containers": {
+                "cna": {"affected": [{"vendor": "A", "product": "X", "versions": [{"version": version, "status": "affected"}]}]}}})])
+        self.assertEqual(db.execute("SELECT versions FROM cves").fetchall(), [("X 2",)])
+        self.assertEqual(db.execute("SELECT * FROM affected").fetchall(), [("CVE-2026-0001", 0, "A", "X", "", '["2"]', "[]", None)])
+        sources.delete_cves(db, ["CVE-2026-0001"])
+        self.assertEqual(db.execute("SELECT * FROM affected").fetchall(), [])
+
+    def test_a_database_without_versions_loads_every_cve_again_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "old.db")
+            db = database.open_db(path)
+            db.executescript("ALTER TABLE cves DROP COLUMN versions; DROP TABLE affected; INSERT INTO state VALUES('cve_cursor','x')")
+            db.close()
+            db = database.open_db(path)
+            self.assertIsNone(database.get_state(db, "cve_cursor"))
+            database.set_state(db, "cve_cursor", "y")
+            db.commit()
+            db.close()
+            db = database.open_db(path)
+            self.assertEqual(database.get_state(db, "cve_cursor"), "y")
+            db.close()
 
     def test_rejected_and_ratings(self):
         rec = {"cveMetadata": {"cveId": "CVE-2026-0001", "state": "PUBLISHED"}, "containers": {

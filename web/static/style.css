@@ -114,6 +114,10 @@ footer p{max-width:85ch;margin:0 0 6px}
 .facts{margin:0;font-size:15px}
 .facts dt{color:var(--dim);font-size:14px}
 .facts dd{margin:0 0 12px}
+.versions{table-layout:fixed;overflow-wrap:anywhere}
+.versions tbody th{font-weight:600}
+.versions td span{display:block}
+summary{cursor:pointer;color:var(--sev);padding-block:5px}
 .stories{padding-left:20px;margin:0}
 .stories li{margin-bottom:8px}
 .stories small{color:var(--dim);font-size:14px;display:block}

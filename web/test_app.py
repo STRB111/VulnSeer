@@ -77,7 +77,7 @@ class Tests(unittest.TestCase):
         rows = [line for line in self.db.iterdump() if line.startswith("INSERT")]
         self.db.execute(sql, args)
         self.db.commit()
-        clear = [f"DELETE FROM {table};" for table in ("cves", "kev", "metasploit", "epss", "news", "news_cves", "sources", "state")]
+        clear = [f"DELETE FROM {table};" for table in ("cves", "affected", "kev", "metasploit", "epss", "news", "news_cves", "sources", "state")]
         self.addCleanup(self.db.executescript, "".join(clear + rows))
 
     @classmethod
@@ -229,6 +229,28 @@ class Tests(unittest.TestCase):
             self.assertIn(text, html)
         self.assertNotIn("javascript:", self.get("/cve/CVE-2026-10001")[1])
         self.assertEqual(self.get("/cve/CVE-2026-99999")[0], 404)
+
+    def test_versions(self):
+        page = lambda: self.get("/cve/CVE-2026-10003")[1]
+        self.assertNotIn("versions", page() + self.get("/")[1])  # not read yet, so nothing is claimed
+        self.set("UPDATE cves SET versions=CASE id WHEN 'CVE-2026-10003' THEN '<b> < 2' ELSE '' END")
+        self.set("""INSERT INTO affected VALUES('CVE-2026-10003',0,'Acme','<b>','lib',?,'["2 (fix)"]','unaffected')""",
+                 json.dumps([f"1.{n}" for n in range(1, 13)]))
+        for n in range(1, 12):
+            self.set("INSERT INTO affected VALUES('CVE-2026-10003',?,'Acme',?,'','[]','[]','affected')", n, f"Gadget {n}")
+        self.app = app.App(self.path)  # with an empty cache
+        self.app.filter = self.filter
+        html = page()
+        for text in ('<th scope="row">&lt;b&gt; lib</th>', "<summary>2 more</summary><span>1.11</span>", "<span>2 (fix)</span>",
+                     "any version not listed", "<summary>2 more products</summary>", "<span>all versions</span>", "Gadget 11"):
+            self.assertIn(text, html)
+        self.assertIn("The CVE record doesn't list affected versions", self.get("/cve/CVE-2026-10001")[1])
+        self.filter.found = [{"id": "CVE-2026-10003"}, {"id": "CVE-2026-10001"}]
+        html = self.get("/", "q=x")[1]
+        self.assertIn("Affects &lt;b&gt; &lt; 2", html)
+        self.assertIn("Affected versions not given", html)
+        self.filter.events = [("CVE-2026-10003", "published", now())]
+        self.assertIn("Affects <b> < 2. ", ET.fromstring(self.get("/feed", "q=x")[1]).findtext("./channel/item/description"))
 
     def test_bad_requests(self):
         for path, query in (("/", "page=-1"), ("/", "page=999999999"), ("/", "time=x&show=y"), ("/", "q=%00%ff")):
