@@ -195,5 +195,5 @@ def list_page(site, db, params):
     if "cycle_minutes" in cfg:
         description += f" Updated every {plural(cfg['cycle_minutes'], 'minute')}."
     return ok(layout(
-        f"{q} - {SITE}" if q else SITE, body, "/", description,
+        f"{q} - {SITE}" if q else f"{SITE} - Vulnerabilities ranked by risk", body, "/", description,
         noindex=bool(q or filters or page > 1), feed=feed_for(q, filters) if site.filter else ""))

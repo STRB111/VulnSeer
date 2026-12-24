@@ -1,19 +1,19 @@
-# VulRank on the command line
+# VulnSeer on the command line
 
 Requires Python with SQLite 3.43+. Run from the repository folder. `--help` works on every command except those in `format/`.
 
 ## Get data
 
     python3 format/make_sample.py sample.db              # a few real CVEs, offline
-    python3 collector/collector.py --db vulnrank.db once # everything: about 6 minutes, 2 GB
+    python3 collector/collector.py --db vulnseer.db once # everything: about 6 minutes, 2 GB
 
 ## Search
 
-    python3 filter/filter.py find vulnrank.db                    # highest scores
-    python3 filter/filter.py find vulnrank.db cisco ios          # all words must match
-    python3 filter/filter.py find vulnrank.db cisco or fortinet  # either
-    python3 filter/filter.py find vulnrank.db --show exploited --time 30d
-    python3 filter/filter.py find vulnrank.db --terms products.txt
+    python3 filter/filter.py find vulnseer.db                    # highest scores
+    python3 filter/filter.py find vulnseer.db cisco ios          # all words must match
+    python3 filter/filter.py find vulnseer.db cisco or fortinet  # either
+    python3 filter/filter.py find vulnseer.db --show exploited --time 30d
+    python3 filter/filter.py find vulnseer.db --terms products.txt
 
 Output is score, CVE and title, then the affected versions, shortened if there are many:
 
@@ -30,19 +30,19 @@ Output is score, CVE and title, then the affected versions, shortened if there a
 
 Only the IDs, for scripts:
 
-    python3 filter/filter.py find vulnrank.db --show exploited --json | jq -r '.items[].id'
+    python3 filter/filter.py find vulnseer.db --show exploited --json | jq -r '.items[].id'
 
 Every affected version of one CVE:
 
-    python3 filter/filter.py find vulnrank.db CVE-2021-44228 --json | jq '.items[0].affected'
+    python3 filter/filter.py find vulnseer.db CVE-2021-44228 --json | jq '.items[0].affected'
 
-The search index is written to `vulnrank.db.filter.db`. To put it elsewhere, give `--index` before `find`:
+The search index is written to `vulnseer.db.filter.db`. To put it elsewhere, give `--index` before `find`:
 
-    python3 filter/filter.py --index /tmp/index.db find vulnrank.db cisco
+    python3 filter/filter.py --index /tmp/index.db find vulnseer.db cisco
 
 ## Collect
 
-    python3 collector/collector.py --db vulnrank.db COMMAND
+    python3 collector/collector.py --db vulnseer.db COMMAND
 
 | Command | Effect |
 | --- | --- |
@@ -56,7 +56,7 @@ Sources: `cve`, `kev`, `metasploit`, `epss`, `hn`, `installs`, `cisa`, `certeu`,
 ## Serve the website
 
     pip install waitress
-    python3 web/app.py --data vulnrank.db --port 8080 --filter "python3 filter/filter.py answer"
+    python3 web/app.py --data vulnseer.db --port 8080 --filter "python3 filter/filter.py answer"
 
 It listens on 127.0.0.1 unless `--host` says otherwise. Without `--filter` there is no search or RSS.
 
@@ -64,4 +64,4 @@ It listens on 127.0.0.1 unless `--host` says otherwise. Without `--filter` there
 
 After `install.sh`, the programs are in `/opt` and the data is in `/var/lib/vulnrank`:
 
-    python3 /opt/vulnfilter/filter.py --index ~/vulnrank-index.db find /var/lib/vulnrank/vulnrank.db cisco
+    python3 /opt/vulnfilter/filter.py --index ~/vulnseer-index.db find /var/lib/vulnrank/vulnrank.db cisco

@@ -5,7 +5,7 @@ from pathlib import Path
 from text import e
 
 CACHE_SECONDS = 60  # how long browsers and app.py may keep a page
-SITE = "Vulnerabilities ranked by risk"
+SITE = "VulnSeer"
 # The parts of a score, in the order they are shown: CSS class, name in the data file, name for people
 PARTS = [("sev", "severity", "Severity"), ("use", "usage", "Use in attacks"),
          ("prev", "prevalence", "Number of users"), ("pub", "publicity", "Publicity")]

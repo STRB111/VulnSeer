@@ -5,7 +5,7 @@
 
 Without a filter it shows the ranking and a page for each CVE. With one it also has search, filters and RSS, for example:
 
-  app.py --data vulnrank.db --filter "python3 filter/filter.py answer"
+  app.py --data vulnseer.db --filter "python3 filter/filter.py answer"
 
 Anything not given here comes from settings.json next to this file.
 """
