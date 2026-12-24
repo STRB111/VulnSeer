@@ -13,6 +13,8 @@ CREATE TABLE cves(
   vendor TEXT,
   product TEXT,
   description TEXT,        -- plain text
+  versions TEXT,           -- the affected versions in one short line for lists, such as "Widget < 1.31 (and 2 more products)".
+                           -- The rest is in the table affected. Empty if the record doesn't give any. NULL if not known yet
   published TEXT,          -- time
   updated TEXT,            -- time. Must change whenever the title, vendor, product or description does, because search depends on it
   cvss REAL,               -- severity rating, 0 to 10. May be NULL
@@ -28,6 +30,20 @@ CREATE TABLE cves(
   prevalence_note TEXT     -- where prevalence_pts comes from, as a short sentence. May be NULL
 );
 CREATE INDEX cves_score ON cves(score DESC);
+
+-- The products that a CVE affects, and in which versions. A CVE has no rows if its record gives no versions
+CREATE TABLE affected(
+  cve TEXT,
+  n INTEGER,               -- order within the CVE, from 0
+  vendor TEXT,             -- vendor, product and package may be empty
+  product TEXT,
+  package TEXT,            -- the package within the product that has the flaw
+  versions TEXT,           -- affected versions, as a JSON list of text. Each is one version, or a range such as ">= 2.4, < 2.12.2".
+                           -- "all versions" means just that. Some records have a few words here instead of a number
+  unaffected TEXT,         -- versions that the record says aren't affected, in the same form. "2.5 (fix)" means that 2.5 has the
+                           -- fix, but that later branches may have their own
+  others TEXT,             -- whether versions in neither list are affected or unaffected. NULL if the record doesn't say
+  PRIMARY KEY(cve, n));
 
 -- CVEs that CISA, or whoever you trust, has confirmed are used in attacks
 CREATE TABLE kev(
