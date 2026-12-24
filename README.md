@@ -1,6 +1,6 @@
-# Vulnerabilities ranked by risk
+# VulnSeer
 
-Collects CVEs, exploitation data and security news from free sources, scores each CVE out of 100, and serves the ranking as a website.
+Vulnerabilities ranked by risk. Collects CVEs, exploitation data and security news from free sources, scores each CVE out of 100, and serves the ranking as a website.
 
 There are three components. Each one works alone, with the others, or with a replacement you write.
 
@@ -28,7 +28,7 @@ To search for a list, such as the products you run, put one search on each line 
 
     python3 filter/filter.py find sample.db --terms products.txt --time 30d
 
-For real data, use `python3 collector/collector.py --db vulnrank.db once`, or `run` instead of `once` to check every source every 20 minutes, staggered. The first run takes about 6 minutes and 2 GB of disk space.
+For real data, use `python3 collector/collector.py --db vulnseer.db once`, or `run` instead of `once` to check every source every 20 minutes, staggered. The first run takes about 6 minutes and 2 GB of disk space.
 
 ## Install
 
@@ -43,6 +43,8 @@ This installs and connects all three components. To install only some, run `inst
 | Collector | `/opt/vulnrank` | `/var/lib/vulnrank` | `vulnrank` |
 | Filter | `/opt/vulnfilter` | | Started by the website |
 | Website | `/opt/vulnweb` | `/var/lib/vulnweb` (search index) | `vulnweb` |
+
+The collector is installed as `vulnrank`, an earlier name of the project, so that updates keep finding existing data and settings.
 
 The listening address, port and filter command are in `/opt/vulnweb/settings.json`. A website installed on its own has no filter; to add one, install the filter and set:
 
