@@ -37,7 +37,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(check.check_data(path), [])
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("ATTACH ? AS sample", (str(self.data),))
-            for table in ("cves", "kev", "epss", "news", "news_cves"):
+            for table in ("cves", "kev", "metasploit", "epss", "news", "news_cves"):
                 names = ",".join(r[1] for r in db.execute(f"PRAGMA sample.table_info({table})"))
                 db.execute(f"INSERT INTO main.{table}({names}) SELECT {names} FROM sample.{table}")
             db.execute("UPDATE cves SET score=NULL, severity_pts=NULL")
@@ -108,12 +108,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(re.findall(r'class="ti" href="/cve/([^"]+)', html), ["CVE-2021-44228"])
         self.assertIn("CVE-2021-44228-attacks", self.fetch(port, "/feed?q=log4j")[1])
 
+    def test_metasploit_is_optional(self):
+        self.change("DROP TABLE metasploit")
+        self.assertEqual(check.check_data(self.data), [])
+        port = self.start()
+        for path in ("/", "/cve/CVE-2021-44228"):
+            self.assertEqual(self.fetch(port, path)[0], 200)
+
     def test_checker_notices_mistakes_in_data(self):
         for sql, says in (
                 ("UPDATE cves SET score=101 WHERE id='CVE-2021-44228'", "score isn't a number from 0 to 100 in 1 rows, such as CVE-2021-44228"),
                 ("UPDATE cves SET published='yesterday'", "published isn't a time"),
                 ("UPDATE state SET value='2' WHERE key='format'", "format must be 1"),
                 ("DELETE FROM state WHERE key='rules'", "rules is missing"),
+                ("UPDATE metasploit SET url='javascript:x'", "metasploit: url doesn't start with https:// in 3 rows"),
                 ("ALTER TABLE cves DROP COLUMN title", "no column title"),
                 ("DROP TABLE epss", "no table epss")):
             self.change(sql)
