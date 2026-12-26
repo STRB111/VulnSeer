@@ -10,6 +10,7 @@ import argparse
 import json
 import logging
 import math
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -109,7 +110,12 @@ def main():
     ap.add_argument("source", nargs="?", choices=list(SOURCES), help="only for once")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
-    db = open_db(args.db)
+    if args.command == "status" and not Path(args.db).is_file():
+        sys.exit(f"collector: there is no data file at {args.db}")  # opening it would make an empty one
+    try:
+        db = open_db(args.db)
+    except sqlite3.Error as e:
+        sys.exit(f"collector: can't use {args.db}: {e}")
     register_sources(db)
     if args.command == "run":
         run(db, args.settings)

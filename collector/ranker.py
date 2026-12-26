@@ -10,7 +10,7 @@ from pathlib import Path
 
 from database import iso, now, parse_time, set_state
 
-FORMULA = 3  # raise this when the code that works out scores changes, so a filter doesn't report it as scores rising
+FORMULA = 4  # raise this when the code that works out scores changes, so a filter doesn't report it as scores rising
 
 
 def short(n):
@@ -30,7 +30,9 @@ class Prevalence:
         self.machines = self.counts.get(("debian", "dpkg"), 0)  # every Debian machine has dpkg
         data = json.loads(Path(__file__).with_name("product_estimates.json").read_text())
         self.levels = data["levels"]
-        self.rules = [(re.compile(vendor, re.I), re.compile(product, re.I), level)
+        # The vendor has to match as whole words, so that "intel" isn't found in "Intelbras". A hyphen in front also joins
+        # words, because rust-openssl isn't made by OpenSSL. An underscore doesn't, as in linux_kernel
+        self.rules = [(re.compile(rf"(?<![^\W_])(?<!-)(?:{vendor})(?![^\W_])", re.I), re.compile(product, re.I), level)
                       for vendor, product, level in data["rules"]]
         self.cache = {}  # many CVEs are about the same product
 

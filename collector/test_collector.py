@@ -3,6 +3,8 @@ import gzip
 import io
 import json
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -181,6 +183,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(p.of("Microsoft", "Windows 11", None, None, None)[0], 1)
         self.assertEqual(p.of("n/a", "n/a", None, None, "Cisco IOS Vulnerability")[0], 0.8)
         self.assertEqual(p.of("Nobody", "Thing", None, None, None), (None, None))
+        self.assertEqual(p.of("n/a", "n/a", None, None, "Elasticsearch Groovy Vulnerability")[0], 0.8)
+        # Estimates are for whole names, not for names that have another one in them
+        for vendor in ("Intel Corporation", "Intel®", "GitHub ", "ASUSTeK COMPUTER INC.", "SAP_SE", "dlink", "Linux-PAM"):
+            self.assertIsNotNone(p.of(vendor, "kernel", None, None, None)[0], vendor)
+        for vendor in ("Intelbras", "flowintel", "ASUSTOR", "WhatsApp", "rust-openssl", "github.com/someone/thing", "HDF5 Group"):
+            self.assertIsNone(p.of(vendor, "kernel", None, None, None)[0], vendor)
 
     def test_rescore_says_how_the_scores_were_made(self):
         db = sqlite3.connect(":memory:")
@@ -248,6 +256,41 @@ class Tests(unittest.TestCase):
                 ({"version": "< 3", "lessThan": "3"}, "< 3"), ({"version": 7}, "7")):
             self.assertEqual(versions.version_range(entry), text, entry)
 
+    def test_names_in_versions(self):
+        for name, entry, text in (
+                ("Drupal core", {"version": "Drupal core 8", "lessThan": "Drupal core 8.3.4"}, ">= 8, < 8.3.4"),
+                ("Juju", {"version": "Juju Core", "lessThan": "1.25.5"}, "< 1.25.5"),
+                ("Apache Log4j", {"version": "Apache Log4j2", "lessThan": "2.16.0"}, "< 2.16.0"),
+                ("Apex One", {"version": "earlier", "lessThan": "v14"}, "< v14"),
+                ("Printer", {"version": "A", "lessThanOrEqual": "F"}, ">= A, <= F"),  # these are versions
+                ("Cisco IOS", {"version": "Cisco IOS"}, ""), ("Cisco IOS", {"version": "Cisco IOS XE"}, "Cisco IOS XE"),
+                ("Android", {"version": "Android-11"}, "Android-11"), ("X (all versions)", {"version": "X (all versions)"}, "X (all versions)"),
+                ("Windows RT 8.1", {"version": "Windows RT 8.1"}, "Windows RT 8.1"),
+                ("365", {"version": "365.2"}, "365.2"), ("Linux", {"version": "5.3", "lessThan": "6"}, ">= 5.3, < 6")):
+            self.assertEqual(versions.version_range(entry, name), text, entry)
+        rows = versions.read_affected([{"affected": [{"product": "Windows RT 8.1", "versions": [
+            {"version": "Windows RT 8.1", "status": "affected"}]}]}])
+        self.assertEqual(versions.summary(rows), "Windows RT 8.1")  # not twice
+
+    def test_vendor_that_was_added_later(self):
+        def names(cna, *adp):
+            row = sources.parse_cve({"cveMetadata": {"cveId": "CVE-2026-0001", "state": "PUBLISHED"},
+                                     "containers": {"cna": {"affected": cna}, "adp": [{"affected": a} for a in adp]}})
+            return row[2], row[3]
+        added = [{"vendor": "n/a"}, {"vendor": "netgear", "product": "r6850_firmware"}]
+        self.assertEqual(names([{"vendor": "n/a", "product": "n/a"}], [], added), ("netgear", "r6850 firmware"))
+        self.assertEqual(names([{"vendor": "n/a", "product": "Router"}], added), ("netgear", "Router"))
+        self.assertEqual(names([{"vendor": "Acme", "product": "n/a"}], added), ("Acme", "n/a"))
+        self.assertEqual(names([{"vendor": "n/a", "product": "n/a"}]), ("n/a", "n/a"))
+
+    def test_status_does_not_make_a_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for path, said in ((Path(tmp, "typo.db"), "there is no data file"), (Path(tmp), "there is no data file")):
+                done = subprocess.run([sys.executable, collector.__file__, "--db", str(path), "status"], capture_output=True, text=True)
+                self.assertIn(said, done.stderr)
+                self.assertNotIn("Traceback", done.stderr)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_changes_inside_a_range(self):
         def read(entry, *changes):
             changes = [{"at": at, "status": status} for at, status in changes]
@@ -312,6 +355,11 @@ class Tests(unittest.TestCase):
             db.close()
             db = database.open_db(path)
             self.assertEqual(database.get_state(db, "cve_cursor"), "y")
+            database.set_state(db, "cve_reader", "0")  # as if this program had since learned to read more
+            db.commit()
+            db.close()
+            db = database.open_db(path)
+            self.assertIsNone(database.get_state(db, "cve_cursor"))
             db.close()
 
     def test_rejected_and_ratings(self):

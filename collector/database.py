@@ -5,6 +5,7 @@ import sqlite3
 UTC = dt.timezone.utc
 
 FORMAT = "1"  # raise this when a change to the tables would break a filter or webpage that reads them
+READER = "2"  # raise this when sources.py or versions.py gets something else from CVE records, to read them all again
 # pending, pages and installs, and the extra columns of cves and sources, are only for the collector itself:
 #   installs  how many people use a package; cves.ecosystem and cves.package say which one a CVE is about
 #   pending   changed CVEs that still have to be downloaded, and how often that has failed
@@ -67,11 +68,13 @@ def open_db(path):
 
 def upgrade(db):
     """Bring a database from an earlier version of this program up to date."""
-    if "versions" not in {r[1] for r in db.execute("PRAGMA table_info(cves)")}:
+    no_versions = "versions" not in {r[1] for r in db.execute("PRAGMA table_info(cves)")}
+    if no_versions or get_state(db, "cve_reader") != READER:
         with db:
-            db.execute("ALTER TABLE cves ADD COLUMN versions TEXT")
-            # Without this, the next update loads every CVE again, which also gets the versions of the older ones
-            db.execute("DELETE FROM state WHERE key='cve_cursor'")
+            if no_versions:
+                db.execute("ALTER TABLE cves ADD COLUMN versions TEXT")
+            db.execute("DELETE FROM state WHERE key='cve_cursor'")  # without this, the next update loads every CVE again
+            set_state(db, "cve_reader", READER)
     # From before the split into components. The search index and score jumps now belong to the filter.
     if "title" in {r[1] for r in db.execute("PRAGMA table_info(sources)")}:
         return

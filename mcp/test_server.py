@@ -102,6 +102,15 @@ class Tests(unittest.TestCase):
         self.assertEqual([json.loads(line) for line in asked],
                          [{"ask": "search", "limit": 20, "offset": 0, "q": "gizmo", "show": ["new"], "time": "30d"}] * 2)
 
+    def test_rises_have_a_beginning(self):
+        app = self.with_filter("""
+import sys
+for line in sys.stdin:
+    print('{"total": 0, "rises_since": "2026-12-26T09:00:00Z", "items": []}', flush=True)
+""")
+        self.assertEqual(self.use("list_cves", app, show=["changed"])[0]["rises_since"], "2026-12-26T09:00:00Z")
+        self.assertNotIn("rises_since", self.use("list_cves", app)[0])
+
     def test_filter_that_stops(self):
         app = self.with_filter("")
         text, failed = self.use("list_cves", app)

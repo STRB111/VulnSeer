@@ -22,7 +22,7 @@ Output is score, CVE and title, then the affected versions, shortened if there a
 
 | Option | Effect |
 | --- | --- |
-| `--show` | `exploited`, `new` (published in the last 7 days), `news`, `unscored` (no severity rating) or `changed` (new, or up 5+ points, in the last day). Repeat it to require several |
+| `--show` | `exploited`, `new` (published in the last 7 days), `news`, `unscored` (no severity rating) or `changed` (new, or up 5+ points, in the last day; see [Search index](#search-index)). Repeat it to require several |
 | `--time` | `30d`, `1y` or `all` (default): published, added to CISA's exploited list or in the news within that time |
 | `--terms FILE` | One search per line, any of which may match. `#` starts a comment line |
 | `--limit`, `--offset` | Page through results: 20 by default, 200 at most |
@@ -49,6 +49,8 @@ Prints the score and rank, the points and reason for each part of the score, wha
 `find` writes its index to `vulnseer.db.filter.db`; `show` needs none. To put it elsewhere, give `--index` before `find`:
 
     python3 filter/filter.py --index /tmp/index.db find vulnseer.db cisco
+
+The index is updated by each `find`, which is also when it learns of rising scores. For `--show changed` to include them, run `find` at least once a day.
 
 ## Read the results
 

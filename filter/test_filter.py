@@ -116,6 +116,46 @@ class Tests(unittest.TestCase):
         self.score("UPDATE cves SET score=92 WHERE id='CVE-2010-10003'", rules="b")
         self.assertEqual(rise(), 2)
 
+    def test_rises_after_a_gap(self):
+        """An index that wasn't used for a while must not report old rises as new ones."""
+        def catch_up(hours, score):
+            with closing(open_index(self.index)) as index:
+                index.execute("UPDATE state SET value=? WHERE key='scored_at'", (ago(hours=hours),))
+            self.score(f"UPDATE cves SET score={score} WHERE id='CVE-2010-10003'")
+            return self.ids(show=["changed"])
+        self.assertEqual(catch_up(20, 80), ["3", "1", "2"])
+        self.assertEqual(catch_up(48, 90), ["1", "2"])
+        self.assertGreater(self.ask()["rises_since"], ago(hours=1))
+        found = self.run_filter("find", str(self.data), "--show", "changed")
+        self.assertIn("aren't known", found.stderr)
+        self.assertNotIn("aren't known", self.run_filter("find", str(self.data)).stderr)
+
+    def test_words_that_change_without_a_new_date(self):
+        self.assertEqual((self.ids(q="cisa zebra"), self.ids(q="newvendor")), ([], []))
+        self.score("INSERT INTO kev(id,name) VALUES('CVE-2026-10002','CISA Zebra')",
+                   "UPDATE cves SET vendor='NewVendor' WHERE id='CVE-2026-10001'")
+        self.assertEqual((self.ids(q="cisa zebra gizmo"), self.ids(q="newvendor script")), (["2"], ["1"]))
+        self.score("DELETE FROM kev")
+        self.assertEqual(self.ids(q="cisa"), [])
+
+    def test_an_index_from_another_version_is_built_again(self):
+        with closing(sqlite3.connect(self.index)) as db:
+            db.executescript("DROP TABLE items; CREATE TABLE items(n INTEGER PRIMARY KEY, id TEXT); PRAGMA user_version=0")
+        self.assertTrue(sync(self.data, self.index))
+        self.assertEqual((self.ids(), self.ids(q="old")), (["3", "1", "2"], ["3"]))
+        self.assertFalse(sync(self.data, self.index))
+
+    def test_a_reader_that_stops_early(self):
+        rows = [(f"CVE-2026-{n}", "A long title " * 9, n / 1000) for n in range(20000, 20200)]
+        with closing(sqlite3.connect(self.data)) as db, db:
+            db.executemany("INSERT INTO cves(id,title,score) VALUES(?,?,?)", rows)
+        self.score()
+        command = [sys.executable, "filter.py", "--index", str(self.index), "find", str(self.data), "--limit", "200", "--json"]
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=Path(__file__).parent) as process:
+            process.stdout.readline()
+            process.stdout.close()
+            self.assertEqual(process.stderr.read(), b"")
+
     def test_questions_that_make_no_sense(self):
         search = {"ask": "search"}
         for question in ([], {}, {"ask": "x"}, {"ask": []}, {**search, "time": "2d"}, {**search, "time": []},
