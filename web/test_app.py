@@ -34,14 +34,14 @@ def now():
 class StandIn:
     """Stands in for a filter: remembers the questions and gives the answers it was told to give."""
     def __init__(self):
-        self.asked, self.found, self.events, self.since = [], [], [], None
+        self.asked, self.found, self.events, self.since, self.total = [], [], [], None, None
 
     def ask(self, kind, **question):
         self.asked.append((kind, question))
         if kind == "events":
             return {"items": [{"id": i, "kind": k, "at": at} for i, k, at in self.events]}
         items = [{"new": False, "rise": 0, **item} for item in self.found]
-        return {"total": len(items), "rises_since": self.since, "items": items}
+        return {"total": len(items) if self.total is None else self.total, "rises_since": self.since, "items": items}
 
 
 class Tests(unittest.TestCase):
@@ -112,10 +112,11 @@ class Tests(unittest.TestCase):
         self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
         self.assertEqual(self.get("/feed")[0], 404)
         self.assertNotIn("since yesterday", self.get("/how-we-rank")[1])
-        self.assertEqual(self.get("/", "page=2")[0], 200)
+        status, _, headers = self.get("/", "page=2")  # there is only one page
+        self.assertEqual((status, headers["Location"]), (302, "/"))
 
     def test_the_filter_decides_what_is_listed(self):
-        self.filter.found = [{"id": "CVE-2026-10002"}, {"id": "CVE-2026-99999"}, {"id": "CVE-2026-10003"}]
+        self.filter.found, self.filter.total = [{"id": "CVE-2026-10002"}, {"id": "CVE-2026-99999"}, {"id": "CVE-2026-10003"}], 53
         html = self.get("/", "q=some+thing&show=exploited,nonsense&time=1y&page=2")[1]
         question = {"q": "some thing", "time": "1y", "show": ["exploited"], "limit": 50, "offset": 50}
         self.assertEqual(self.filter.asked, [("search", question)])
@@ -123,8 +124,17 @@ class Tests(unittest.TestCase):
         self.assertNotIn("&lt;script&gt;", html)
         self.get("/")
         self.assertEqual(self.filter.asked[-1][1]["time"], "30d")
-        self.filter.found = []
+        self.filter.found, self.filter.total = [], 0
         self.assertIn("Nothing matches", self.get("/", "q=x")[1])
+
+    def test_past_the_last_page(self):
+        self.filter.total = 101
+        for query, to in (("q=x&page=99&show=new", "/?q=x&show=new&page=3"), ("page=4&time=1y", "/?time=1y&page=3")):
+            status, _, headers = self.get("/", query)
+            self.assertEqual((status, headers["Location"]), (302, to))
+        self.assertEqual(self.get("/", "q=x&page=3")[0], 200)
+        self.filter.total = 0
+        self.assertEqual(self.get("/", "q=y&page=3")[2]["Location"], "/?q=y")
 
     def test_search_for_alternatives(self):
         self.assertIn('href="/?q=cisco+or+fortinet+or+citrix"', self.get("/")[1])

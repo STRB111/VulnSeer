@@ -168,6 +168,9 @@ def list_page(site, db, params):
             labels = {item["id"]: change_label(item) for item in found["items"]}
     else:
         rows, total = top_list(db, first, news_days(cfg))
+    last = min(MAX_PAGE, max(1, -(-total // PER_PAGE)))
+    if page > last:  # from an old link, or because fewer match now
+        return redirect(list_url(q, window if site.filter else None, filters, last))
 
     if rows:
         items = "".join(list_item(n, r, labels.get(r["id"])) for n, r in enumerate(rows, first + 1))
