@@ -50,6 +50,13 @@ Prints the score and rank, the points and reason for each part of the score, wha
 
     python3 filter/filter.py --index /tmp/index.db find vulnseer.db cisco
 
+## Read the results
+
+- **Score:** 0 to 100, higher means look at it sooner. By default severity (CVSS) counts for 70, and use in attacks, number of users and publicity for 10 each. It doesn't know what you run or expose.
+- **Missing data:** without a CVSS rating, severity counts as 5.0 of 10 until one arrives. `find --show unscored` lists those CVEs. Without data on users, that part is left out and the rest scaled up to 100.
+- **"versions not given":** the CVE record doesn't list any, or hasn't been read yet. It doesn't mean that a product is safe.
+- **Freshness:** `scored_at`, in `--json` and the MCP tools, is the last scoring, in UTC. A source can still be behind, so check `collector.py --db vulnseer.db status` for each one's last update.
+
 ## Collect
 
     python3 collector/collector.py --db vulnseer.db COMMAND
