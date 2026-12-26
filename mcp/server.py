@@ -46,7 +46,7 @@ SEARCHING = {
     "show": {"type": "array", "items": {"type": "string", "enum": ["exploited", "new", "news", "unscored", "changed"]},
              "description": "Only CVEs for which all of these are true. exploited: used in attacks. new: published in the "
              "last 7 days. news: in a recent story. unscored: no severity rating yet. changed: published or risen 5 or "
-             "more points in the last 24 hours"}}
+             "more points in the last 24 hours. The answer then has rises_since: rises from before that time aren't known"}}
 
 
 def tools(searchable):
@@ -227,7 +227,8 @@ def list_cves(data, filter_, limit=20, offset=0, **search):
             if row:  # the collector may have removed it since the search
                 changes = {name: item[name] for name in ("new", "rise") if name in item}
                 items.append({**row, "exploited": bool(row["exploited"]), **changes})
-        return {"scored_at": state(db, "scored_at"), "total": found["total"], "items": items}
+        about = {"rises_since": found["rises_since"]} if "changed" in search.get("show", ()) and "rises_since" in found else {}
+        return {"scored_at": state(db, "scored_at"), **about, "total": found["total"], "items": items}
 
 
 def get_cve(data, _, id):
