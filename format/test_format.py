@@ -108,6 +108,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(re.findall(r'class="ti" href="/cve/([^"]+)', html), ["CVE-2021-44228"])
         self.assertIn("CVE-2021-44228-attacks", self.fetch(port, "/feed?q=log4j")[1])
 
+    def test_mcp_alone_and_with_the_filter(self):
+        server, filter_ = self.alone("mcp") / "server.py", self.alone("filter") / "filter.py"
+        call = lambda tool, **arguments: {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+
+        def answers(*options, calls):
+            done = subprocess.run([sys.executable, str(server), "--data", str(self.data), *options], capture_output=True, text=True,
+                                  timeout=60, input="".join(json.dumps(c) + "\n" for c in calls))
+            return [json.loads(json.loads(line)["result"]["content"][0]["text"]) for line in done.stdout.splitlines()]
+
+        listed, one = answers(calls=[call("list_cves"), call("get_cve", id="CVE-2021-44228")])
+        self.assertEqual((listed["total"], len(listed["items"]), one["score"]), (11, 11, 90))
+        listed, = answers("--filter", f"{sys.executable} {filter_} answer", calls=[call("list_cves", q="log4j", show=["exploited"])])
+        self.assertEqual([i["id"] for i in listed["items"]], ["CVE-2021-44228"])
+
     def test_metasploit_is_optional(self):
         self.change("DROP TABLE metasploit")
         self.assertEqual(check.check_data(self.data), [])

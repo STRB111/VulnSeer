@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs or updates all three components, and connects them. Run as root: sh install.sh
-# To install only some components, run their own scripts instead. Settings and data that are already there are kept.
+# Installs or updates the collector, filter and website, and connects them. Run as root: sh install.sh
+# To install only some components, or the optional MCP component, run their own scripts instead. Settings and data that are already there are kept.
 set -eu
 cd "$(dirname "$0")"
 
@@ -24,7 +24,7 @@ fi
 sh web/install.sh
 
 echo
-echo "All three components are installed."
+echo "The collector, filter and website are installed."
 if grep -q '"filter": null' /opt/vulnweb/settings.json; then
   echo "The website keeps its earlier settings, which have no search. The README says how to add it."
 fi

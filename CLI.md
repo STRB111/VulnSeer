@@ -70,8 +70,27 @@ Sources: `cve`, `kev`, `metasploit`, `epss`, `hn`, `installs`, `cisa`, `certeu`,
 
 It listens on 127.0.0.1 unless `--host` says otherwise. Without `--filter` there is no search or RSS.
 
+## Connect an LLM app
+
+The MCP component gives LLM apps two tools: `list_cves` (search) and `get_cve` (everything about one CVE). The app starts it and talks to it over standard input and output. Use full paths. For Claude Code:
+
+    claude mcp add vulnseer -- python3 /path/to/mcp/server.py --data /path/to/vulnseer.db --filter "python3 /path/to/filter/filter.py answer"
+
+Most other apps take JSON:
+
+    {"mcpServers": {"vulnseer": {
+      "command": "python3",
+      "args": ["/path/to/mcp/server.py", "--data", "/path/to/vulnseer.db",
+               "--filter", "python3 /path/to/filter/filter.py answer"]}}}
+
+Without `--filter`, `list_cves` only pages through the ranking. The app must run on the computer that has the data file, and what the tools return goes to whatever LLM the app uses.
+
 ## Installed copy
 
 After `install.sh`, the programs are in `/opt` and the data is in `/var/lib/vulnrank`:
 
     python3 /opt/vulnfilter/filter.py --index ~/vulnseer-index.db find /var/lib/vulnrank/vulnrank.db cisco
+
+The MCP component is in `/opt/vulnmcp`. Give its filter an index that your user can write to:
+
+    claude mcp add vulnseer -- python3 /opt/vulnmcp/server.py --data /var/lib/vulnrank/vulnrank.db --filter "python3 /opt/vulnfilter/filter.py --index $HOME/vulnseer-index.db answer"
