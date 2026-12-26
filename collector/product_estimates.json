@@ -1,8 +1,8 @@
 {
-  "_about": "Our own estimates of how widely well-known products are used, for products with no free install counts. Points: share of the full mark. A rule matches when the vendor contains the first text and the product matches the second (a regular expression, empty = any product). First match wins. Edit freely.",
+  "_about": "Our own estimates of how widely well-known products are used, for products with no free install counts. Points: share of the full mark. A rule matches when the first text is in the vendor as whole words and the second is anywhere in the product (both are regular expressions, empty = any product). First match wins. Edit freely.",
   "levels": {"very widely used": 1.0, "widely used": 0.8, "commonly used": 0.5},
   "rules": [
-    ["microsoft", "windows|office|365|edge|outlook|word|excel|internet explorer|defender", "very widely used"],
+    ["microsoft", "windows|office|365|edge|outlook|word|excel|internet explorer|^ie$|defender", "very widely used"],
     ["microsoft", "exchange|sharepoint|azure|sql server|\\.net|visual studio|teams|hyper-v|dynamics|powershell|entra", "widely used"],
     ["microsoft", "", "commonly used"],
     ["google", "^(google )?chrome|android", "very widely used"],
@@ -46,7 +46,7 @@
     ["watchguard", "", "commonly used"],
     ["check point|checkpoint", "", "commonly used"],
     ["sophos", "", "commonly used"],
-    ["zyxel|d-link|tp-link|netgear|asus|linksys", "", "commonly used"],
+    ["zyxel|d-?link|tp-?link|netgear|asus|asustek|linksys", "", "commonly used"],
     ["sap", "", "widely used"],
     ["ibm", "", "commonly used"],
     ["dell|hewlett|^hpe?$|lenovo", "", "commonly used"],
@@ -55,7 +55,7 @@
     ["adobe", "", "commonly used"],
     ["atlassian", "", "widely used"],
     ["gitlab", "", "widely used"],
-    ["github", "", "widely used"],
+    ["^github(,? inc\\.?)?\\s*$", "", "widely used"],
     ["jenkins", "^jenkins$", "widely used"],
     ["jetbrains", "", "commonly used"],
     ["veeam", "", "commonly used"],
@@ -64,9 +64,9 @@
     ["drupal", "^drupal( core)?$", "widely used"],
     ["joomla", "joomla! cms|^joomla!?$", "widely used"],
     ["mongodb", "server", "widely used"],
-    ["elastic", "elasticsearch|kibana", "widely used"],
+    ["elastic|elasticsearch", "elasticsearch|kibana", "widely used"],
     ["grafana", "^grafana", "widely used"],
-    ["redis", "^redis", "widely used"],
+    ["redis|redislabs", "^redis", "widely used"],
     ["postgresql", "", "widely used"],
     ["cpanel|webpros", "cpanel|whm|plesk", "widely used"]
   ]

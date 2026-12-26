@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from database import UTC, get_state, iso, now, parse_time, set_state
-from versions import read_affected, summary, to_save
+from versions import clean, read_affected, summary, to_save
 
 CVE_FILES = "https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/"
 CVE_RELEASES = "https://github.com/CVEProject/cvelistV5/releases/download/"
@@ -124,6 +124,24 @@ def find_package(affected):
     return None, None
 
 
+def main_product(boxes):
+    """The affected product that stands for the CVE: the first one that its reporter lists.
+
+    Many records only say "n/a" there. Then the vendor and product that someone added later are used, mostly CISA's.
+    Those are written like d-link and dir-816_firmware.
+    """
+    product = (boxes[0].get("affected") or [{}])[0]
+    if clean(product.get("vendor")):
+        return product
+    for box in boxes[1:]:
+        for other in box.get("affected") or []:
+            names = {key: clean(other.get(key)).replace("_", " ").replace("\\", "") for key in ("vendor", "product")}
+            if names["vendor"]:
+                own = clean(product.get("product"))
+                return {**product, "vendor": names["vendor"], "product": own or names["product"]}
+    return product
+
+
 def best_rating(metrics):
     """The rating with the newest CVSS version in a list of metrics, as (score, version), or None."""
     for key in ("cvssV4_0", "cvssV3_1", "cvssV3_0", "cvssV2_0"):
@@ -158,7 +176,7 @@ def parse_cve(rec):
             if other.get("type") == "ssvc":
                 for option in (other.get("content") or {}).get("options", []):
                     ssvc.update(option)
-    affected = (cna.get("affected") or [{}])[0]
+    affected = main_product(boxes)
     description = next((d.get("value", "") for d in cna.get("descriptions", [])
                         if d.get("lang", "").lower().startswith("en")), "")
     ecosystem, package = find_package(affected)

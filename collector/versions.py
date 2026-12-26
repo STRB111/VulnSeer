@@ -21,16 +21,29 @@ def clean(value):
     return "" if text.lower() in NOT_GIVEN else text
 
 
-def version_range(entry):
-    """One entry of a version list as text, or "" if it doesn't name a version."""
-    start = clean(entry.get("version"))
-    below, last = clean(entry.get("lessThan")), clean(entry.get("lessThanOrEqual"))
+def without_name(version, product):
+    """One end of a range without the product's name in front of it: "Drupal 8" is 8."""
+    if len(product) < 3 or not version.lower().startswith(product.lower()):
+        return version
+    rest = version[len(product):]
+    return rest.lstrip(" -_:") if re.match(r"[ \-_:]+v?\d", rest, re.I) else version
+
+
+def version_range(entry, product=""):
+    """One entry of a version list as text, or "" if it doesn't name a version. product is the product's name."""
+    start, below, last = (clean(entry.get(key)) for key in ("version", "lessThan", "lessThanOrEqual"))
+    if start.lower() == product.lower() and not re.search(r"\d|\bversions?\b", start, re.I):
+        start = ""  # only the name again, unlike in "Windows 8.1" or "Widget (all versions)"
     end = below or last
     if not end:
         return ALL if start.lower() in EVERY else start
     if start[:1] in "<>=" and start:  # the whole range is already in the first field
         return start
+    start, below, last = (without_name(text, product) for text in (start, below, last))
+    end = below or last
     since = "" if start == "0" or start.lower() in EVERY else start
+    if re.match(r"v?\d", end, re.I) and (not re.search(r"\d", since) or product and since.lower().startswith(product.lower())):
+        since = ""  # words such as "earlier", or another name of the product, don't say where the range starts
     if end.lower() in EVERY or (end[-1] == "*" and not re.search(r"\d", end)):  # some write "log4j-core*"
         return f">= {since}" if since else ALL
     if last and since == last:
@@ -40,7 +53,7 @@ def version_range(entry):
     return (f">= {since}, " if since else "") + (f"< {below}" if below else f"<= {last}")
 
 
-def split_at_changes(entry):
+def split_at_changes(entry, product=""):
     """A range with status changes in it, as (status, text) pairs.
 
     Records use changes in two ways. If they switch back and forth, each one starts a new range. Otherwise they list the
@@ -53,21 +66,21 @@ def split_at_changes(entry):
     if not switches or (len(changes) == 1 and "*" not in end):
         mark = " (fix)" if status == "affected" else ""
         fixes = [(c.get("status"), clean(c.get("at"))) for c in changes]
-        return [(status, version_range(entry)), *((s, at + mark if at and s == "unaffected" else at) for s, at in fixes)]
-    pieces = [(status, version_range({"version": a, "lessThan": b})) for (a, status), (b, _) in zip(points, points[1:])]
+        return [(status, version_range(entry, product)), *((s, at + mark if at and s == "unaffected" else at) for s, at in fixes)]
+    pieces = [(status, version_range({"version": a, "lessThan": b}, product)) for (a, status), (b, _) in zip(points, points[1:])]
     last, status = points[-1]
     if "*" in end:
         pieces.append((status, f">= {clean(last)}"))
     elif clean(last) != end:
-        pieces.append((status, version_range({**entry, "version": last})))
+        pieces.append((status, version_range({**entry, "version": last}, product)))
     return pieces
 
 
 def read_product(product):
     """One affected product as (vendor, product, package, affected versions, unaffected versions, others)."""
-    found = {"affected": [], "unaffected": []}
+    found, name = {"affected": [], "unaffected": []}, clean(product.get("product"))
     for entry in product.get("versions") or []:
-        pieces = split_at_changes(entry) if entry.get("changes") else [(entry.get("status"), version_range(entry))]
+        pieces = split_at_changes(entry, name) if entry.get("changes") else [(entry.get("status"), version_range(entry, name))]
         for status, text in pieces:
             if text and status in found:
                 found[status].append(text)
@@ -77,7 +90,7 @@ def read_product(product):
     if others == "affected":
         # The Linux kernel's way to say "since 5.3": 5.3 is affected, before 5.3 isn't, and anything else is
         affected = [f">= {v}" if f"< {v}" in unaffected else v for v in affected]
-    return (clean(product.get("vendor")), clean(product.get("product")), clean(product.get("packageName")),
+    return (clean(product.get("vendor")), name, clean(product.get("packageName")),
             affected, unaffected, others)
 
 
@@ -131,6 +144,8 @@ def summary(rows):
         text += ", with exceptions"
     elif others == "affected" and affected and ALL not in affected:
         text += " and any other version"
+    if text.lower().startswith(name.lower()):  # such as "Windows 10 1903", of the product Windows 10
+        name = ""
     more = [f"{n} more {one if n == 1 else one + 's'}" for n, one in
             ((len(affected) - len(shown), "version"), (len(products) - 1, "product")) if n]
     return " ".join(filter(None, (name, text))) + (f" (and {', '.join(more)})" if more else "")
