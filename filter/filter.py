@@ -14,12 +14,12 @@ find and answer keep a search index next to the data file, or wherever --index s
 the first time. After that only what changed is updated. Needs SQLite 3.43 or newer, which Python brings along or takes
 from the system.
 """
-import argparse, json, logging, sqlite3, sys, threading, time
+import argparse, json, logging, os, sqlite3, sys, threading, time
 from contextlib import closing
 
 from details import add_details, add_versions
 from index import open_index, sync
-from search import MOST, SHOW, TIMES, answer, match_words
+from search import MOST, SHOW, TIMES, answer, match_words, yesterday
 from show import about, as_text, printable
 
 CHECK_SECONDS = 5  # how often to look whether the data file has been scored again
@@ -87,6 +87,9 @@ def find(a, index):
     with closing(open_index(index)) as db:
         found = answer(db, question, **local)
     add_details(found, a.data)
+    if "changed" in a.show and found["rises_since"] > yesterday():
+        print(f"filter: score rises from before {found['rises_since']} aren't known, because the index wasn't kept up to date "
+              "then", file=sys.stderr)
     if a.json:
         print(json.dumps(found, indent=2))
         return
@@ -130,6 +133,10 @@ def main():
             show(a)
         else:
             find(a, index)
+        sys.stdout.flush()  # so that a closed pipe is noticed here
+    except BrokenPipeError:  # whoever reads the output has seen enough, such as head
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # or Python complains when it exits
+        sys.exit(1)
     except (sqlite3.Error, OSError, ValueError, LookupError) as err:
         sys.exit(f"filter: {err}")
 
