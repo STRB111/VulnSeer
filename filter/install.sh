@@ -12,6 +12,6 @@ cd "$(dirname "$0")"
 
 # 2. Copy the program.
 install -d /opt/vulnfilter
-install -m 644 filter.py index.py search.py /opt/vulnfilter/
+install -m 644 filter.py details.py index.py search.py /opt/vulnfilter/
 
 echo "Filter installed. To see how to use it: python3 /opt/vulnfilter/filter.py --help"
