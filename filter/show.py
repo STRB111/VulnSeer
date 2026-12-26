@@ -3,6 +3,7 @@ import datetime as dt, json, re, sqlite3, textwrap
 from contextlib import closing
 from pathlib import Path
 
+from details import affected, title_of
 from index import FORMAT, news_days, read_only, state
 
 WIDTH = 100  # of the printed text, in characters
@@ -11,7 +12,7 @@ PARTS = {"severity": "Severity", "usage": "Use in attacks", "prevalence": "Numbe
 # The columns to give, which are described in format/schema.sql
 COLUMNS = ("id", "title", "description", "vendor", "product", "published", "updated", "score", "cvss", "cvss_version",
            "cvss_by", "exploitation", "automatable", "severity_pts", "usage_pts", "prevalence_pts", "publicity_pts",
-           "prevalence_note")
+           "prevalence_note", "versions")
 MORE = {"kev": ("name", "added", "due", "ransomware", "action"), "metasploit": ("name", "url"),
         "epss": ("probability", "percentile")}  # tables with at most one row for a CVE
 
@@ -19,7 +20,7 @@ MORE = {"kev": ("name", "added", "due", "ransomware", "action"), "metasploit": (
 # ---------- collecting the facts ----------
 
 def about(data, cve):
-    """The facts about a CVE as a dictionary, without its versions. Raises LookupError if the CVE isn't in the data."""
+    """The facts about a CVE as a dictionary. Raises LookupError if the CVE isn't in the data."""
     cve = cve.strip().upper()
     if not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,19}", cve):
         raise ValueError(f"{cve} isn't a CVE number, such as CVE-2021-44228")
@@ -35,7 +36,9 @@ def about(data, cve):
             raise LookupError(f"{cve} isn't in the data. It may be reserved, rejected or not published yet")
         for table, columns in MORE.items():
             row[table] = one(db, table, columns, cve)
-        row["title"] = row["title"] or (row["kev"] or {}).get("name") or row["description"] or ""
+        row["title"] = title_of(row["title"], (row["kev"] or {}).get("name"), row["description"])
+        row["description"], row["versions"] = row["description"] or "", row["versions"] or ""
+        row["affected"] = affected(db, cve)
         row["rank"] = db.execute("SELECT count(*)+1 FROM cves WHERE score>?", (row["score"] or 0,)).fetchone()[0]
         columns = ("source", "source_title", "title", "url", "votes", "published")
         row["news"] = [dict(zip(columns, story)) for story in db.execute("""
@@ -141,8 +144,8 @@ def wrap(text, first="  ", rest="  "):
 
 
 def as_text(row):
-    """The facts for people to read. row comes from about, with the affected versions added."""
-    text = [wrap(f"{row['id']}  {textwrap.shorten(printable(row['title']), 300)}", ""),
+    """The facts for people to read. row comes from about."""
+    text = [wrap(f"{row['id']}  {row['title']}", ""),
             f"  Score {row['score'] or 0:.1f} out of 100, ranked {row['rank']:,}", "", "Why it has this score"]
     for part, name in PARTS.items():
         points, most = row[f"{part}_pts"], row["why"][part]["most"]
@@ -151,17 +154,18 @@ def as_text(row):
 
     kev = row["kev"]
     if kev and kev["action"]:
-        due = f" Due date for US federal agencies: {kev['due'][:10]}." if kev["due"] else ""
-        text += ["", "What CISA says to do", wrap(kev["action"] + due)]
+        text += ["", "What CISA says to do", wrap(kev["action"])]
+        if kev["due"]:
+            text.append(f"  Due date for US federal agencies: {printable(kev['due'][:10])}")
 
     text += ["", "Affected versions"]
     for product in row["affected"]:
-        text += affected(product)
+        text += product_lines(product)
     if not row["affected"]:
         text.append("  The CVE record doesn't list any. The description may mention them.")
 
     text += ["", "Description"]
-    text += [wrap(line) for line in (row["description"] or "").splitlines() if line.strip()] or ["  None"]
+    text += [wrap(line) for line in row["description"].splitlines() if line.strip()] or ["  None"]
 
     if row["news"]:
         text += ["", "In the news"]
@@ -178,7 +182,7 @@ def as_text(row):
     return "\n".join(text)
 
 
-def affected(product):
+def product_lines(product):
     """The lines about one affected product."""
     names = dict.fromkeys(filter(None, (product["product"] or product["vendor"], product["package"])))
     bad, good = list(product["versions"]), list(product["unaffected"])

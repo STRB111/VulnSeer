@@ -17,31 +17,13 @@ from the system.
 import argparse, json, logging, sqlite3, sys, threading, time
 from contextlib import closing
 
-from index import open_index, read_only, sync
+from details import add_details, add_versions
+from index import open_index, sync
 from search import MOST, SHOW, TIMES, answer, match_words
 from show import about, as_text, printable
 
 CHECK_SECONDS = 5  # how often to look whether the data file has been scored again
 log = logging.getLogger("filter")
-
-
-def add_versions(found, data, in_full=False):
-    """Add the affected versions to each item of an answer: one short line, and in full if asked for.
-
-    The index doesn't have them, because nothing searches them. They come from the data file.
-    """
-    with closing(sqlite3.connect(read_only(data), uri=True)) as db:
-        for item in found["items"]:
-            # The collector may have removed a CVE since the index was made
-            row = db.execute("SELECT versions FROM cves WHERE id=?", (item["id"],)).fetchone()
-            item["versions"] = row and row[0] or ""
-            if in_full:
-                item["affected"] = [
-                    {"vendor": vendor, "product": product, "package": package, "versions": json.loads(versions),
-                     "unaffected": json.loads(unaffected), "others": others}
-                    for vendor, product, package, versions, unaffected, others in db.execute("""SELECT vendor, product,
-                        package, versions, unaffected, others FROM affected WHERE cve=? ORDER BY n""", (item["id"],))]
-    return found
 
 
 def reply(db, data, line):
@@ -104,25 +86,19 @@ def find(a, index):
                 "limit": a.limit, "offset": a.offset}
     with closing(open_index(index)) as db:
         found = answer(db, question, **local)
+    add_details(found, a.data)
     if a.json:
-        print(json.dumps(add_versions(found, a.data, in_full=True), indent=2))
+        print(json.dumps(found, indent=2))
         return
-    # The index has no text to show, so that comes from the data file. A title can be missing, see format/schema.sql.
-    details = """SELECT c.score, coalesce(nullif(c.title,''), nullif(k.name,''), c.description, ''), c.versions
-        FROM cves c LEFT JOIN kev k ON k.id=c.id WHERE c.id=?"""
-    with closing(sqlite3.connect(read_only(a.data), uri=True)) as data:
-        for item in found["items"]:
-            # The collector may have removed a CVE since the search
-            score, title, versions = data.execute(details, (item["id"],)).fetchone() or (0, "", None)
-            print(f"{score or 0:5.1f}  {item['id']:<16}  {printable(title)[:90]}")
-            print(f"{'':25}Affects: {printable(versions or '') or 'versions not given'}")
+    for item in found["items"]:
+        print(f"{item['score'] or 0:5.1f}  {item['id']:<16}  {printable(item['title'])[:90]}")
+        print(f"{'':25}Affects: {printable(item['versions']) or 'versions not given'}")
     print(f"{len(found['items'])} of {found['total']:,} matches", file=sys.stderr)
 
 
 def show(a):
     """Print everything about the CVE in a."""
     cve = about(a.data, a.cve)
-    add_versions({"items": [cve]}, a.data, in_full=True)
     print(json.dumps(cve, indent=2) if a.json else as_text(cve))
 
 

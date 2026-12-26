@@ -26,7 +26,7 @@ Output is score, CVE and title, then the affected versions, shortened if there a
 | `--time` | `30d`, `1y` or `all` (default): published, added to CISA's exploited list or in the news within that time |
 | `--terms FILE` | One search per line, any of which may match. `#` starts a comment line |
 | `--limit`, `--offset` | Page through results: 20 by default, 200 at most |
-| `--json` | IDs, the total, score rises and every affected and unaffected version, without scores or titles |
+| `--json` | The total, and for each CVE the score, title, description, score rise and every affected and unaffected version |
 
 Only the IDs, for scripts:
 

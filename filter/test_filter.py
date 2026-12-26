@@ -186,8 +186,7 @@ class Tests(unittest.TestCase):
         return self.run_filter("show", str(self.data), cve, *more)
 
     def test_show(self):
-        self.score("""UPDATE cves SET description='First[31m line
-Second line', cvss_version='3.1', cvss_by='CNA',
+        self.score("""UPDATE cves SET description='First\x1b[31m line\nSecond line', cvss_version='3.1', cvss_by='CNA',
                       severity_pts=70, usage_pts=0, publicity_pts=0 WHERE id='CVE-2010-10003'""",
                    "INSERT INTO affected VALUES('CVE-2010-10003',0,'Acme','Widget','','[\"< 2\"]','[\"2\"]','unaffected')",
                    "INSERT INTO epss VALUES('CVE-2010-10003',1,1)",
@@ -196,7 +195,7 @@ Second line', cvss_version='3.1', cvss_by='CNA',
         self.index.unlink()
         said = self.show("cve-2010-10003").stdout  # in small letters too
         for text in ("CVE-2010-10003 Old flaw\n", "Score 70.0 out of 100, ranked 1\n", "70.0 of 77.8  CVSS 3.1 rating of 10.0",
-                     "on CISA's list since 2010-02-01", "at 99.9%", "not counted", "Patch it Due date for US federal agencies: 2010-03-01.",
+                     "on CISA's list since 2010-02-01", "at 99.9%", "not counted", "  Patch it\n  Due date for US federal agencies: 2010-03-01\n",
                      "Affected:     < 2\n", "Not affected: 2; any version not listed\n", "  First[31m line\n  Second line\n"):
             self.assertIn(text, said)
         self.assertFalse(self.index.exists())  # it needs no index
@@ -232,6 +231,27 @@ Second line', cvss_version='3.1', cvss_by='CNA',
         with closing(sqlite3.connect(self.data)) as db, db:
             db.execute("UPDATE state SET value='2' WHERE key='format'")
         self.assertIn("format 2", self.show("CVE-2026-10001").stderr)
+
+    def test_json_has_the_details(self):
+        def details():
+            item = json.loads(self.run_filter("find", str(self.data), "old", "--json").stdout)["items"][0]
+            return item["score"], item["title"], item["description"]
+
+        with closing(sqlite3.connect(self.data)) as db:
+            with db:
+                db.execute("UPDATE cves SET description='Two\nlines' WHERE id='CVE-2010-10003'")
+            self.assertEqual(details(), (70, "Old flaw", "Two\nlines"))
+            with db:
+                db.execute("UPDATE cves SET title='', description=NULL, score=NULL WHERE id='CVE-2010-10003'")
+                db.execute("INSERT OR REPLACE INTO kev(id, name) VALUES('CVE-2010-10003', 'Name from CISA')")
+            self.assertEqual(details(), (None, "Name from CISA", ""))
+            with db:
+                db.execute("DELETE FROM kev")
+                db.execute("UPDATE cves SET description=? WHERE id='CVE-2010-10003'", ("Long\n" + "word " * 50,))
+            score, title, description = details()
+            self.assertRegex(title, r"^Long (word )+word…$")
+            self.assertLessEqual(len(title), 120)
+            self.assertEqual(description, "Long\n" + "word " * 50)
 
     def test_terms_from_a_file(self):
         file = Path(self.index.parent, "terms.txt")
