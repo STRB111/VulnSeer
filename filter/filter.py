@@ -5,12 +5,14 @@
                           print the matches, highest score first. All words must match, and "or" separates
                           alternatives: cisco ios or fortinet. --terms finds what matches any line of a text file,
                           such as a list of the products you run
+  filter.py show DATA CVE-2021-44228 [--json]
+                          print everything about one CVE, and why it has its score
   filter.py answer DATA   read questions from standard input and write answers to standard output, one JSON object
                           a line. This is how a webpage uses the filter. See format/filter.schema.json.
 
-It keeps a search index next to the data file, or wherever --index says. Building it takes about 10 seconds the first
-time. After that only what changed is updated. Needs SQLite 3.43 or newer, which Python brings along or takes from the
-system.
+find and answer keep a search index next to the data file, or wherever --index says. Building it takes about 10 seconds
+the first time. After that only what changed is updated. Needs SQLite 3.43 or newer, which Python brings along or takes
+from the system.
 """
 import argparse, json, logging, sqlite3, sys, threading, time
 from contextlib import closing
@@ -18,6 +20,7 @@ from contextlib import closing
 from details import add_details, add_versions
 from index import open_index, sync
 from search import MOST, SHOW, TIMES, answer, match_words
+from show import about, as_text, printable
 
 CHECK_SECONDS = 5  # how often to look whether the data file has been scored again
 log = logging.getLogger("filter")
@@ -75,11 +78,6 @@ def read_terms(path):
     return terms
 
 
-def printable(text):
-    """Text on one line, without terminal control codes."""
-    return "".join(c for c in " ".join(text.split()) if c.isprintable())
-
-
 def find(a, index):
     """Print the CVEs that match the options in a."""
     local = {"terms": read_terms(a.terms)} if a.terms else {}
@@ -98,6 +96,12 @@ def find(a, index):
     print(f"{len(found['items'])} of {found['total']:,} matches", file=sys.stderr)
 
 
+def show(a):
+    """Print everything about the CVE in a."""
+    cve = about(a.data, a.cve)
+    print(json.dumps(cve, indent=2) if a.json else as_text(cve))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--index", help="where to keep the search index (default: next to the data file)")
@@ -112,12 +116,18 @@ def main():
     f.add_argument("--limit", type=int, default=20, help=f"up to {MOST}")
     f.add_argument("--offset", type=int, default=0)
     f.add_argument("--json", action="store_true")
+    s = commands.add_parser("show")
+    s.add_argument("data")
+    s.add_argument("cve")
+    s.add_argument("--json", action="store_true")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s filter: %(message)s", stream=sys.stderr)
     index = a.index or f"{a.data}.filter.db"
     try:
         if a.command == "answer":
             answer_lines(a.data, index)
+        elif a.command == "show":
+            show(a)
         else:
             find(a, index)
     except (sqlite3.Error, OSError, ValueError, LookupError) as err:

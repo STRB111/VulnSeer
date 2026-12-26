@@ -36,7 +36,17 @@ Every affected version of one CVE:
 
     python3 filter/filter.py find vulnseer.db CVE-2021-44228 --json | jq '.items[0].affected'
 
-The search index is written to `vulnseer.db.filter.db`. To put it elsewhere, give `--index` before `find`:
+## Show one CVE
+
+    python3 filter/filter.py show vulnseer.db CVE-2021-44228
+
+Prints the score and rank, the points and reason for each part of the score, what CISA says to do, every affected version, the description, news and links. `--json` gives the same as one object, with the names in `format/schema.sql`. `why` has the reason for each part and the most points it can earn. Exits with 1 if the CVE isn't in the data.
+
+    python3 filter/filter.py show vulnseer.db CVE-2021-44228 --json | jq '.why'
+
+## Search index
+
+`find` writes its index to `vulnseer.db.filter.db`; `show` needs none. To put it elsewhere, give `--index` before `find`:
 
     python3 filter/filter.py --index /tmp/index.db find vulnseer.db cisco
 
