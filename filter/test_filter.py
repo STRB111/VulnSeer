@@ -182,6 +182,27 @@ class Tests(unittest.TestCase):
         self.assertEqual([i["versions"][:10] for i in found["items"]], ["Widget < 2", "", ""])
         self.assertEqual({i["versions"][:10] for i in events["items"]}, {"Widget < 2"})
 
+    def test_json_has_the_details(self):
+        def details():
+            item = json.loads(self.run_filter("find", str(self.data), "old", "--json").stdout)["items"][0]
+            return item["score"], item["title"], item["description"]
+
+        with closing(sqlite3.connect(self.data)) as db:
+            with db:
+                db.execute("UPDATE cves SET description='Two\nlines' WHERE id='CVE-2010-10003'")
+            self.assertEqual(details(), (70, "Old flaw", "Two\nlines"))
+            with db:
+                db.execute("UPDATE cves SET title='', description=NULL, score=NULL WHERE id='CVE-2010-10003'")
+                db.execute("INSERT OR REPLACE INTO kev(id, name) VALUES('CVE-2010-10003', 'Name from CISA')")
+            self.assertEqual(details(), (None, "Name from CISA", ""))
+            with db:
+                db.execute("DELETE FROM kev")
+                db.execute("UPDATE cves SET description=? WHERE id='CVE-2010-10003'", ("Long\n" + "word " * 50,))
+            score, title, description = details()
+            self.assertRegex(title, r"^Long (word )+word…$")
+            self.assertLessEqual(len(title), 120)
+            self.assertEqual(description, "Long\n" + "word " * 50)
+
     def test_terms_from_a_file(self):
         file = Path(self.index.parent, "terms.txt")
 
