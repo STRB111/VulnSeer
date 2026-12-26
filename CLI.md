@@ -26,7 +26,7 @@ Output is score, CVE and title, then the affected versions, shortened if there a
 | `--time` | `30d`, `1y` or `all` (default): published, added to CISA's exploited list or in the news within that time |
 | `--terms FILE` | One search per line, any of which may match. `#` starts a comment line |
 | `--limit`, `--offset` | Page through results: 20 by default, 200 at most |
-| `--json` | IDs, the total, score rises and every affected and unaffected version, without scores or titles |
+| `--json` | The total, and for each CVE the score, title, description, score rise and every affected and unaffected version |
 
 Only the IDs, for scripts:
 
@@ -36,7 +36,17 @@ Every affected version of one CVE:
 
     python3 filter/filter.py find vulnseer.db CVE-2021-44228 --json | jq '.items[0].affected'
 
-The search index is written to `vulnseer.db.filter.db`. To put it elsewhere, give `--index` before `find`:
+## Show one CVE
+
+    python3 filter/filter.py show vulnseer.db CVE-2021-44228
+
+Prints the score and rank, the points and reason for each part of the score, what CISA says to do, every affected version, the description, news and links. `--json` gives the same as one object, with the names in `format/schema.sql`. `why` has the reason for each part and the most points it can earn. Exits with 1 if the CVE isn't in the data.
+
+    python3 filter/filter.py show vulnseer.db CVE-2021-44228 --json | jq '.why'
+
+## Search index
+
+`find` writes its index to `vulnseer.db.filter.db`; `show` needs none. To put it elsewhere, give `--index` before `find`:
 
     python3 filter/filter.py --index /tmp/index.db find vulnseer.db cisco
 
@@ -67,8 +77,27 @@ Sources: `cve`, `kev`, `metasploit`, `epss`, `hn`, `installs`, `cisa`, `certeu`,
 
 It listens on 127.0.0.1 unless `--host` says otherwise. Without `--filter` there is no search or RSS.
 
+## Connect an LLM app
+
+The MCP component gives LLM apps two tools: `list_cves` (search) and `get_cve` (everything about one CVE). The app starts it and talks to it over standard input and output. Use full paths. For Claude Code:
+
+    claude mcp add vulnseer -- python3 /path/to/mcp/server.py --data /path/to/vulnseer.db --filter "python3 /path/to/filter/filter.py answer"
+
+Most other apps take JSON:
+
+    {"mcpServers": {"vulnseer": {
+      "command": "python3",
+      "args": ["/path/to/mcp/server.py", "--data", "/path/to/vulnseer.db",
+               "--filter", "python3 /path/to/filter/filter.py answer"]}}}
+
+Without `--filter`, `list_cves` only pages through the ranking. The app must run on the computer that has the data file, and what the tools return goes to whatever LLM the app uses.
+
 ## Installed copy
 
 After `install.sh`, the programs are in `/opt` and the data is in `/var/lib/vulnrank`:
 
     python3 /opt/vulnfilter/filter.py --index ~/vulnseer-index.db find /var/lib/vulnrank/vulnrank.db cisco
+
+The MCP component is in `/opt/vulnmcp`. Give its filter an index that your user can write to:
+
+    claude mcp add vulnseer -- python3 /opt/vulnmcp/server.py --data /var/lib/vulnrank/vulnrank.db --filter "python3 /opt/vulnfilter/filter.py --index $HOME/vulnseer-index.db answer"

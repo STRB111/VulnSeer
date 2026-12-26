@@ -5,40 +5,25 @@
                           print the matches, highest score first. All words must match, and "or" separates
                           alternatives: cisco ios or fortinet. --terms finds what matches any line of a text file,
                           such as a list of the products you run
+  filter.py show DATA CVE-2021-44228 [--json]
+                          print everything about one CVE, and why it has its score
   filter.py answer DATA   read questions from standard input and write answers to standard output, one JSON object
                           a line. This is how a webpage uses the filter. See format/filter.schema.json.
 
-It keeps a search index next to the data file, or wherever --index says. Building it takes about 10 seconds the first
-time. After that only what changed is updated. Needs SQLite 3.43 or newer, which Python brings along or takes from the
-system.
+find and answer keep a search index next to the data file, or wherever --index says. Building it takes about 10 seconds
+the first time. After that only what changed is updated. Needs SQLite 3.43 or newer, which Python brings along or takes
+from the system.
 """
 import argparse, json, logging, sqlite3, sys, threading, time
 from contextlib import closing
 
-from index import open_index, read_only, sync
+from details import add_details, add_versions
+from index import open_index, sync
 from search import MOST, SHOW, TIMES, answer, match_words
+from show import about, as_text, printable
 
 CHECK_SECONDS = 5  # how often to look whether the data file has been scored again
 log = logging.getLogger("filter")
-
-
-def add_versions(found, data, in_full=False):
-    """Add the affected versions to each item of an answer: one short line, and in full if asked for.
-
-    The index doesn't have them, because nothing searches them. They come from the data file.
-    """
-    with closing(sqlite3.connect(read_only(data), uri=True)) as db:
-        for item in found["items"]:
-            # The collector may have removed a CVE since the index was made
-            row = db.execute("SELECT versions FROM cves WHERE id=?", (item["id"],)).fetchone()
-            item["versions"] = row and row[0] or ""
-            if in_full:
-                item["affected"] = [
-                    {"vendor": vendor, "product": product, "package": package, "versions": json.loads(versions),
-                     "unaffected": json.loads(unaffected), "others": others}
-                    for vendor, product, package, versions, unaffected, others in db.execute("""SELECT vendor, product,
-                        package, versions, unaffected, others FROM affected WHERE cve=? ORDER BY n""", (item["id"],))]
-    return found
 
 
 def reply(db, data, line):
@@ -93,11 +78,6 @@ def read_terms(path):
     return terms
 
 
-def printable(text):
-    """Text on one line, without terminal control codes."""
-    return "".join(c for c in " ".join(text.split()) if c.isprintable())
-
-
 def find(a, index):
     """Print the CVEs that match the options in a."""
     local = {"terms": read_terms(a.terms)} if a.terms else {}
@@ -106,19 +86,20 @@ def find(a, index):
                 "limit": a.limit, "offset": a.offset}
     with closing(open_index(index)) as db:
         found = answer(db, question, **local)
+    add_details(found, a.data)
     if a.json:
-        print(json.dumps(add_versions(found, a.data, in_full=True), indent=2))
+        print(json.dumps(found, indent=2))
         return
-    # The index has no text to show, so that comes from the data file. A title can be missing, see format/schema.sql.
-    details = """SELECT c.score, coalesce(nullif(c.title,''), nullif(k.name,''), c.description, ''), c.versions
-        FROM cves c LEFT JOIN kev k ON k.id=c.id WHERE c.id=?"""
-    with closing(sqlite3.connect(read_only(a.data), uri=True)) as data:
-        for item in found["items"]:
-            # The collector may have removed a CVE since the search
-            score, title, versions = data.execute(details, (item["id"],)).fetchone() or (0, "", None)
-            print(f"{score or 0:5.1f}  {item['id']:<16}  {printable(title)[:90]}")
-            print(f"{'':25}Affects: {printable(versions or '') or 'versions not given'}")
+    for item in found["items"]:
+        print(f"{item['score'] or 0:5.1f}  {item['id']:<16}  {printable(item['title'])[:90]}")
+        print(f"{'':25}Affects: {printable(item['versions']) or 'versions not given'}")
     print(f"{len(found['items'])} of {found['total']:,} matches", file=sys.stderr)
+
+
+def show(a):
+    """Print everything about the CVE in a."""
+    cve = about(a.data, a.cve)
+    print(json.dumps(cve, indent=2) if a.json else as_text(cve))
 
 
 def main():
@@ -135,12 +116,18 @@ def main():
     f.add_argument("--limit", type=int, default=20, help=f"up to {MOST}")
     f.add_argument("--offset", type=int, default=0)
     f.add_argument("--json", action="store_true")
+    s = commands.add_parser("show")
+    s.add_argument("data")
+    s.add_argument("cve")
+    s.add_argument("--json", action="store_true")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s filter: %(message)s", stream=sys.stderr)
     index = a.index or f"{a.data}.filter.db"
     try:
         if a.command == "answer":
             answer_lines(a.data, index)
+        elif a.command == "show":
+            show(a)
         else:
             find(a, index)
     except (sqlite3.Error, OSError, ValueError, LookupError) as err:

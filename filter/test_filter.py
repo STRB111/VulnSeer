@@ -182,6 +182,77 @@ class Tests(unittest.TestCase):
         self.assertEqual([i["versions"][:10] for i in found["items"]], ["Widget < 2", "", ""])
         self.assertEqual({i["versions"][:10] for i in events["items"]}, {"Widget < 2"})
 
+    def show(self, cve, *more):
+        return self.run_filter("show", str(self.data), cve, *more)
+
+    def test_show(self):
+        self.score("""UPDATE cves SET description='First\x1b[31m line\nSecond line', cvss_version='3.1', cvss_by='CNA',
+                      severity_pts=70, usage_pts=0, publicity_pts=0 WHERE id='CVE-2010-10003'""",
+                   "INSERT INTO affected VALUES('CVE-2010-10003',0,'Acme','Widget','','[\"< 2\"]','[\"2\"]','unaffected')",
+                   "INSERT INTO epss VALUES('CVE-2010-10003',1,1)",
+                   """INSERT INTO state VALUES('settings',
+                      '{"weights": {"severity": 70, "usage": 10, "prevalence": 10, "publicity": 10}}')""")
+        self.index.unlink()
+        said = self.show("cve-2010-10003").stdout  # in small letters too
+        for text in ("CVE-2010-10003 Old flaw\n", "Score 70.0 out of 100, ranked 1\n", "70.0 of 77.8  CVSS 3.1 rating of 10.0",
+                     "on CISA's list since 2010-02-01", "at 99.9%", "not counted", "  Patch it\n  Due date for US federal agencies: 2010-03-01\n",
+                     "Affected:     < 2\n", "Not affected: 2; any version not listed\n", "  First[31m line\n  Second line\n"):
+            self.assertIn(text, said)
+        self.assertFalse(self.index.exists())  # it needs no index
+
+        cve = json.loads(self.show("CVE-2010-10003", "--json").stdout)
+        self.assertEqual((cve["score"], cve["rank"], cve["news"], cve["metasploit"]), (70, 1, [], None))
+        self.assertEqual(cve["kev"], {"name": "Old", "added": "2010-02-01", "due": "2010-03-01", "ransomware": "Known",
+                                      "action": "Patch it"})
+        self.assertEqual(cve["affected"][0]["versions"], ["< 2"])
+        self.assertEqual({part: why["most"] for part, why in cve["why"].items()},
+                         {"severity": 77.78, "usage": 11.11, "prevalence": None, "publicity": 11.11})
+
+    def test_show_with_little_data(self):
+        # The points, the settings, the table metasploit and even the score can be missing
+        for settings in (None, "[]", "not JSON", '{"weights": {"severity": 0, "usage": 0, "prevalence": 0, "publicity": 0}}'):
+            self.score("DROP TABLE IF EXISTS metasploit", "UPDATE cves SET score=NULL WHERE id='CVE-2026-10002'",
+                       *([f"INSERT OR REPLACE INTO state VALUES('settings','{settings}')"] if settings else []))
+            cve = json.loads(self.show("CVE-2026-10002", "--json").stdout)
+            self.assertEqual([cve["title"], cve["score"], cve["rank"], cve["affected"], cve["epss"]],
+                             ["Overflow in gizmo parser", None, 3, [], None])
+            self.assertEqual({why["most"] for why in cve["why"].values()}, {None}, settings)
+            self.assertIn("No severity rating published yet.", self.show("CVE-2026-10002").stdout)
+        news = self.show("CVE-2026-10001").stdout
+        self.assertIn("1 story or advisory in the last 30 days", news)
+        self.assertIn("A story (hn, votes: 1)\n    https://example.org/\n", news)
+
+    def test_show_explains_problems(self):
+        for cve, says in (("CVE-2026-99999", "isn't in the data"), ("widget", "isn't a CVE number")):
+            found = self.show(cve, "--json")
+            self.assertEqual((found.returncode, found.stdout), (1, ""))
+            self.assertIn(says, found.stderr)
+        self.assertIn("no data file", self.run_filter("show", "/nowhere.db", "CVE-2026-10001").stderr)
+        with closing(sqlite3.connect(self.data)) as db, db:
+            db.execute("UPDATE state SET value='2' WHERE key='format'")
+        self.assertIn("format 2", self.show("CVE-2026-10001").stderr)
+
+    def test_json_has_the_details(self):
+        def details():
+            item = json.loads(self.run_filter("find", str(self.data), "old", "--json").stdout)["items"][0]
+            return item["score"], item["title"], item["description"]
+
+        with closing(sqlite3.connect(self.data)) as db:
+            with db:
+                db.execute("UPDATE cves SET description='Two\nlines' WHERE id='CVE-2010-10003'")
+            self.assertEqual(details(), (70, "Old flaw", "Two\nlines"))
+            with db:
+                db.execute("UPDATE cves SET title='', description=NULL, score=NULL WHERE id='CVE-2010-10003'")
+                db.execute("INSERT OR REPLACE INTO kev(id, name) VALUES('CVE-2010-10003', 'Name from CISA')")
+            self.assertEqual(details(), (None, "Name from CISA", ""))
+            with db:
+                db.execute("DELETE FROM kev")
+                db.execute("UPDATE cves SET description=? WHERE id='CVE-2010-10003'", ("Long\n" + "word " * 50,))
+            score, title, description = details()
+            self.assertRegex(title, r"^Long (word )+word…$")
+            self.assertLessEqual(len(title), 120)
+            self.assertEqual(description, "Long\n" + "word " * 50)
+
     def test_terms_from_a_file(self):
         file = Path(self.index.parent, "terms.txt")
 
