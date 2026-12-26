@@ -38,6 +38,16 @@ On Debian 13 or similar, as root:
 
 This installs and connects all three components. To install only some, run `install.sh` in their folders. Rerun to update; data and settings are kept. If an update adds a source, copy its settings from `collector/settings.json` to `/opt/vulnrank/settings.json`; the collector's log names what is missing.
 
+Recommended specs for a container or VM that runs all three components:
+
+| | Recommended | Measured use |
+| --- | --- | --- |
+| CPU | 2 cores | The collector uses one core, in short bursts after the first run |
+| Memory | 2 GiB | About 750 MiB if every component peaks at once |
+| Disk | 8 GB | 0.7 GB of data and search index, about 1.7 GB during the first run |
+
+Measured in December 2026 with 434,000 CVEs. Disk use excludes the operating system.
+
 | Component | Program and settings | Data | Service and user |
 | --- | --- | --- | --- |
 | Collector | `/opt/vulnrank` | `/var/lib/vulnrank` | `vulnrank` |
