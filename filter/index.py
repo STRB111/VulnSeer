@@ -9,10 +9,11 @@ from urllib.parse import quote
 
 FORMAT = "1"  # the format of the data file that this filter reads, see format/schema.sql
 KEEP_RISES_DAYS = 3  # searches look back one day; the rest is a margin
-INDEX = 2  # raise this when TABLES or what goes in them changes. An index from another version is then built again
+INDEX = 3  # raise this when TABLES or what goes in them changes. An index from another version is then built again
 NEWS_DAYS = 30  # how long a story counts as news, if the data file doesn't say
 
-# items    what searches filter and sort on. n is the CVE's row number in the data file
+# items    what searches filter and sort on. n is the CVE's row number in the data file. names has the vendor, product and
+#          package of everything the CVE affects, only to notice when they change
 # news     when stories that name a CVE were published. n is the same as in items
 # rises    the score a CVE had just before it rose, and the time of the scoring that gave it that score
 # state    scored_at, rules: copied from the data file at the last update
@@ -24,14 +25,14 @@ NEWS_DAYS = 30  # how long a story counts as news, if the data file doesn't say
 TABLES = """
 CREATE TABLE IF NOT EXISTS items(
   n INTEGER PRIMARY KEY, id TEXT, updated TEXT, score REAL, published TEXT, active TEXT,
-  unscored INTEGER, exploited INTEGER, kev_added TEXT, kev_name TEXT, vendor TEXT);
+  unscored INTEGER, exploited INTEGER, kev_added TEXT, kev_name TEXT, vendor TEXT, names TEXT);
 CREATE INDEX IF NOT EXISTS items_score ON items(score DESC);
 CREATE INDEX IF NOT EXISTS items_id ON items(id);
 CREATE TABLE IF NOT EXISTS news(n INTEGER, published TEXT);
 CREATE TABLE IF NOT EXISTS rises(id TEXT, at TEXT, score REAL, PRIMARY KEY(id, at)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, value TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(
-  id, title, vendor, product, description, content='', contentless_delete=1, detail='none', prefix='3');
+  id, title, vendor, product, names, description, content='', contentless_delete=1, detail='none', prefix='3');
 """
 
 # What each CVE looks like now, in the shape of items. n also decides the order of equal scores. active is the last day
@@ -41,13 +42,15 @@ CREATE TEMP TABLE fresh AS
 SELECT c.rowid n, c.id, c.updated, c.score, coalesce(c.published,'') published,
   max(substr(coalesce(c.published,''),1,10), coalesce(k.added,''), substr(coalesce(s.latest,''),1,10)) active,
   c.cvss IS NULL unscored, (c.exploitation IS 'active' OR k.id IS NOT NULL) exploited, k.added kev_added,
-  k.name kev_name, c.vendor
+  k.name kev_name, c.vendor, a.names
 FROM data.cves c
 LEFT JOIN data.kev k ON k.id=c.id
 LEFT JOIN (SELECT m.cve, max(s.published) latest FROM data.news_cves m JOIN data.news s USING(source,key)
-           GROUP BY m.cve) s ON s.cve=c.id"""
+           GROUP BY m.cve) s ON s.cve=c.id
+LEFT JOIN (SELECT cve, group_concat(DISTINCT coalesce(vendor,'')||' '||coalesce(product,'')||' '||coalesce(package,'')) names
+           FROM data.affected GROUP BY cve) a ON a.cve=c.id"""
 COLUMNS = ("updated", "score", "published", "active", "unscored", "exploited", "kev_added", "kev_name",
-           "vendor")  # items, without n and id
+           "vendor", "names")  # items, without n and id
 
 
 def read_only(path):
@@ -162,14 +165,17 @@ def bring_up_to_date(db):
         db.execute("DELETE FROM rises")
         db.execute("INSERT OR REPLACE INTO state VALUES('rises_since',?)", (new["scored_at"],))
 
-    # Index the words of CVEs that are new or have been edited. This is the slow part, so it relies on "updated". Two
+    # Index the words of CVEs that are new or have been edited. This is the slow part, so it relies on "updated". Some
     # things can change without it: CISA's name comes from another source, and a collector can learn to read more vendors
+    # or affected products
     db.execute("""CREATE TEMP TABLE reworded AS
         SELECT f.n FROM fresh f LEFT JOIN items i USING(n) WHERE i.n IS NULL OR i.updated IS NOT f.updated
-          OR i.kev_name IS NOT f.kev_name OR i.vendor IS NOT f.vendor""")
+          OR i.kev_name IS NOT f.kev_name OR i.vendor IS NOT f.vendor
+          OR i.names IS NOT f.names""")
     db.execute("DELETE FROM words WHERE rowid IN (SELECT n FROM reworded)")
-    db.execute("""INSERT INTO words(rowid,id,title,vendor,product,description)
-        SELECT c.rowid,c.id,coalesce(c.title,'')||' '||coalesce(f.kev_name,''),c.vendor,c.product,c.description
+    db.execute("""INSERT INTO words(rowid,id,title,vendor,product,names,description)
+        SELECT c.rowid,c.id,coalesce(c.title,'')||' '||coalesce(f.kev_name,''),c.vendor,c.product,f.names,
+          c.description
         FROM reworded r JOIN data.cves c ON c.rowid=r.n JOIN fresh f ON f.n=r.n ORDER BY r.n""")
 
     # Write the items that differ

@@ -39,8 +39,9 @@ PAGING = {
     "limit": {"type": "integer", "minimum": 1, "maximum": MOST_ITEMS, "default": 20},
     "offset": {"type": "integer", "minimum": 0, "maximum": 2 ** 53, "default": 0, "description": "How many to skip"}}
 SEARCHING = {
-    "q": {"type": "string", "description": "Words to find in the CVE number, title, vendor, product and description. All "
-          "must match, but \"or\" separates alternatives: \"cisco ios or fortinet\". Use few words. Empty finds everything"},
+    "q": {"type": "string", "description": "Words to find in the CVE number, title, description, and affected vendors, "
+          "products and packages. All must match, but \"or\" separates alternatives: \"cisco ios or fortinet\". Use few words. "
+          "Empty finds everything"},
     "time": {"type": "string", "enum": ["30d", "1y", "all"], "default": "all",
              "description": "Only CVEs published, reported as used in attacks or in the news within this time"},
     "show": {"type": "array", "items": {"type": "string", "enum": ["exploited", "new", "news", "unscored", "changed"]},

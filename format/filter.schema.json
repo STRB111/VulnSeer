@@ -5,7 +5,7 @@
   "$defs": {
     "id": {"type": "string", "pattern": "^CVE-[0-9]{4}-[0-9]{4,19}$"},
     "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}"},
-    "q": {"type": "string", "description": "Words to look for in the number, title, name in the kev table, vendor, product and description. All must match, except that the word \"or\", in any case, separates alternatives: \"cisco ios or fortinet\" finds CVEs with both cisco and ios, and CVEs with fortinet. Empty means everything. A filter must take 100 words, and may answer with an error if there are more."},
+    "q": {"type": "string", "description": "Words to look for in the number, title, name in the kev table, vendor, product and description, and in the vendor, product and package of every row in the affected table. All must match, except that the word \"or\", in any case, separates alternatives: \"cisco ios or fortinet\" finds CVEs with both cisco and ios, and CVEs with fortinet. Empty means everything. A filter must take 100 words, and may answer with an error if there are more."},
     "show": {
       "type": "array",
       "description": "Only CVEs for which all of these are true. exploited: in the kev table, or exploitation is active. new: published in the last 7 days. news: named in a story from the last 30 days, or settings.publicity.window_days if the data has it. unscored: cvss is NULL. changed: published in the last 24 hours, or the score rose by 5 or more in that time.",
