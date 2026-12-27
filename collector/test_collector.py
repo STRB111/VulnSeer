@@ -365,6 +365,24 @@ class Tests(unittest.TestCase):
                 self.assertNotIn("Traceback", done.stderr)
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
+    def test_status_only_reads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "test.db")
+            db = database.open_db(path)
+            sources.register_sources(db)
+            run = lambda: subprocess.run([sys.executable, collector.__file__, "--db", str(path), "status"], capture_output=True, text=True)
+            while_open = run()  # the collector has the file open
+            db.close()
+            before = path.read_bytes()
+            closed = run()
+            for done in (while_open, closed):
+                self.assertEqual((done.returncode, done.stderr), (0, ""))
+                self.assertIn("kev: last updated never", done.stdout)
+                self.assertIn("0 CVEs, 0 changed ones still to download", done.stdout)
+            self.assertEqual((list(Path(tmp).iterdir()), path.read_bytes()), ([path], before))
+            path.write_text("not a database")
+            self.assertIn("can't read", run().stderr)
+
     def test_changes_inside_a_range(self):
         def read(entry, *changes):
             changes = [{"at": at, "status": status} for at, status in changes]
