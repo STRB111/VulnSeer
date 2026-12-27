@@ -1,3 +1,4 @@
+import datetime as dt
 import email.utils
 import gzip
 import io
@@ -166,6 +167,79 @@ class Tests(unittest.TestCase):
         self.assertFalse(sources.read_changes(chunks(), "2025-01-01")[1])
         with self.assertRaises(ValueError):
             sources.read_changes([data[:20]], "2025-01-01")
+
+    def test_a_cve_that_keeps_failing_is_never_dropped(self):
+        db = database.open_db(":memory:")
+        sources.register_sources(db)
+        good, bad = "CVE-2026-0001", "CVE-2026-0002"
+        db.executemany("INSERT INTO pending(id,updated,tries) VALUES(?,'',?)", [(good, 0), (bad, sources.QUICK_TRIES - 1)])
+        broken, asked, clock = {bad}, [], [database.now()]
+
+        def download(cve, expected):
+            asked.append(cve)
+            if cve in broken:
+                return None, "timeout"
+            return sources.parse_cve({"cveMetadata": {"state": "PUBLISHED", "cveId": cve}, "containers": {"cna": {}}}), None
+
+        def update():
+            """Returns whether the update worked, its note, and which CVEs it tried to download."""
+            asked.clear()
+            ok = collector.update(db, CFG, "cve")
+            return ok, db.execute("SELECT note FROM sources WHERE name='cve'").fetchone()[0], asked[:]
+
+        with (mock.patch.object(sources, "queue_changes", return_value=""), mock.patch.object(sources, "download_cve", download),
+              mock.patch.object(sources, "now", lambda: clock[0]), self.assertLogs("collector", "WARNING") as logs):
+            self.assertEqual(update(), (True, "1 records updated, 1 still to download", [good, bad]))
+            self.assertEqual(update(), (True, "0 records updated, 1 still to download", []))  # it isn't time yet
+            later = dt.timedelta(hours=sources.SLOW_RETRY_HOURS, minutes=1)
+            clock[0] += later
+            self.assertEqual(update(), (True, "0 records updated, 1 still to download", [bad]))  # the source itself is fine
+            with mock.patch("builtins.print") as printed:
+                collector.print_status(db)
+            self.assertEqual(printed.call_args[0][0], "1 CVEs, 1 changed ones still to download, 1 of which failed at least 20 times")
+            broken.clear()
+            clock[0] += later
+            self.assertEqual(update(), (True, "1 records updated, 0 still to download", [bad]))
+        self.assertEqual([r[0] for r in db.execute("SELECT id FROM cves ORDER BY id")], [good, bad])
+        self.assertEqual(len(logs.output), 2)
+
+    def test_an_update_in_which_every_new_download_fails_is_an_error(self):
+        db = database.open_db(":memory:")
+        db.execute("INSERT INTO pending(id,updated) VALUES('CVE-2026-0001','')")
+        with (mock.patch.object(sources, "queue_changes", return_value=""),
+              mock.patch.object(sources, "download_cve", return_value=(None, "timeout"))):
+            for tries in range(1, sources.QUICK_TRIES + 1):
+                with self.assertRaises(RuntimeError):
+                    sources.update_cve(db, CFG)
+                self.assertEqual(db.execute("SELECT tries FROM pending").fetchone(), (tries,))
+
+    def test_a_new_change_restarts_the_quick_tries(self):
+        db = database.open_db(":memory:")
+        db.execute("INSERT INTO pending VALUES('CVE-2026-0001','2026-01-01',25,'2099-01-01T00:00:00Z')")
+        database.set_state(db, "cve_cursor", "2026-01-01")
+        log = [{"fetchTime": "2026-01-02", "updated": [{"cveId": "CVE-2026-0001", "dateUpdated": "2026-01-02"}]}, {"fetchTime": "2026-01-01"}]
+        with mock.patch.object(sources, "change_log_chunks", lambda: [json.dumps(log).encode()]):
+            sources.queue_changes(db)
+        self.assertEqual(db.execute("SELECT * FROM pending").fetchall(), [("CVE-2026-0001", "2026-01-02", 0, None)])
+
+    def test_cves_that_an_earlier_version_dropped_are_loaded_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "old.db")
+            db = database.open_db(path)
+            db.executescript("""DROP TABLE pending;
+                CREATE TABLE pending(id TEXT PRIMARY KEY, updated TEXT, tries INTEGER DEFAULT 0);
+                INSERT INTO pending VALUES('CVE-2026-0001','x',3);
+                INSERT INTO state VALUES('cve_cursor','x');""")
+            db.close()
+            db = database.open_db(path)
+            self.assertIsNone(database.get_state(db, "cve_cursor"))
+            self.assertEqual(db.execute("SELECT * FROM pending").fetchall(), [("CVE-2026-0001", "x", 3, None)])
+            with db:
+                database.set_state(db, "cve_cursor", "y")
+            db.close()
+            db = database.open_db(path)
+            self.assertEqual(database.get_state(db, "cve_cursor"), "y")  # only once
+            db.close()
 
     def test_schedule_is_staggered(self):
         runs = sorted(collector.next_run(1_200_000, o, 20) for o in CFG["minute_offsets"].values())

@@ -68,7 +68,7 @@ The index is updated by each `find`, which is also when it learns of rising scor
 | `run` | Keep updating, each source every 20 minutes |
 | `once [SOURCE]` | Update one source or all, then exit. Exits with 1 if any failed |
 | `score` | Recalculate scores after a change to `settings.json` |
-| `status` | Last update and last error of each source |
+| `status` | Last update and last error of each source, and how many changed CVEs still have to be downloaded |
 
 Sources: `cve`, `kev`, `metasploit`, `epss`, `hn`, `installs`, `cisa`, `certeu`, `ncsc`. `--settings FILE` uses another settings file.
 

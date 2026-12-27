@@ -8,7 +8,8 @@ FORMAT = "1"  # raise this when a change to the tables would break a filter or w
 READER = "2"  # raise this when sources.py or versions.py gets something else from CVE records, to read them all again
 # pending, pages and installs, and the extra columns of cves and sources, are only for the collector itself:
 #   installs  how many people use a package; cves.ecosystem and cves.package say which one a CVE is about
-#   pending   changed CVEs that still have to be downloaded, and how often that has failed
+#   pending   changed CVEs that still have to be downloaded, how often that has failed, and when to try again (empty: in the
+#             next update)
 #   pages     advisories that were already read today
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cves(
@@ -31,7 +32,7 @@ CREATE TABLE IF NOT EXISTS news_cves(source TEXT, key TEXT, cve TEXT, PRIMARY KE
 CREATE INDEX IF NOT EXISTS news_cves_cve ON news_cves(cve);
 CREATE TABLE IF NOT EXISTS installs(
   ecosystem TEXT, package TEXT, count INTEGER, PRIMARY KEY(ecosystem, package)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS pending(id TEXT PRIMARY KEY, updated TEXT, tries INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS pending(id TEXT PRIMARY KEY, updated TEXT, tries INTEGER DEFAULT 0, next_try TEXT);
 CREATE TABLE IF NOT EXISTS pages(url TEXT PRIMARY KEY, checked TEXT);
 CREATE TABLE IF NOT EXISTS sources(
   name TEXT PRIMARY KEY, last_try TEXT, last_ok TEXT, last_error TEXT, note TEXT, title TEXT, url TEXT, used_for TEXT);
@@ -75,6 +76,11 @@ def upgrade(db):
                 db.execute("ALTER TABLE cves ADD COLUMN versions TEXT")
             db.execute("DELETE FROM state WHERE key='cve_cursor'")  # without this, the next update loads every CVE again
             set_state(db, "cve_reader", READER)
+    if "next_try" not in {r[1] for r in db.execute("PRAGMA table_info(pending)")}:
+        with db:
+            db.execute("ALTER TABLE pending ADD COLUMN next_try TEXT")
+            # Earlier versions gave up on CVEs that kept failing. Loading every CVE again brings those back.
+            db.execute("DELETE FROM state WHERE key='cve_cursor'")
     # From before the split into components. The search index and score jumps now belong to the filter.
     if "title" in {r[1] for r in db.execute("PRAGMA table_info(sources)")}:
         return
