@@ -153,6 +153,12 @@ def best_rating(metrics):
     return None
 
 
+def plain_title(text):
+    """A title with codes such as &amp; and &#8211; as the characters they stand for. Codes without a semicolon stay as they
+    are, because "?a=1&copy=2" isn't meant as one."""
+    return re.sub(r"&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);", lambda code: html.unescape(code[0]), text, flags=re.I)
+
+
 def parse_cve(rec):
     """Turn a CVE record into a row for save_cves, or None if the CVE isn't published (it was rejected or reserved).
 
@@ -184,7 +190,7 @@ def parse_cve(rec):
     versions = read_affected(boxes)
     return (
         meta["cveId"],
-        (cna.get("title") or "").strip(),
+        plain_title(cna.get("title") or "").strip(),
         affected.get("vendor") or "",
         affected.get("product") or "",
         description.strip()[:4000],
