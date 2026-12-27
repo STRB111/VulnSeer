@@ -17,7 +17,7 @@ from pathlib import Path
 
 from database import iso, now, open_db
 from ranker import rescore
-from sources import SOURCES, register_sources
+from sources import QUICK_TRIES, SOURCES, register_sources
 
 log = logging.getLogger("collector")
 
@@ -97,8 +97,10 @@ def print_status(db):
     for name, last_ok, note, error in db.execute("SELECT name,last_ok,note,last_error FROM sources"):
         print(f"{name}: last updated {last_ok or 'never'}" + (f", {note}" if note else "")
               + (f", ERROR {error}" if error else ""))
-    cves, pending = (db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in ("cves", "pending"))
-    print(f"{cves} CVEs, {pending} waiting for a retry")
+    cves = db.execute("SELECT count(*) FROM cves").fetchone()[0]
+    waiting, stuck = db.execute("SELECT count(*),count(CASE WHEN tries>=? THEN 1 END) FROM pending", (QUICK_TRIES,)).fetchone()
+    print(f"{cves} CVEs, {waiting} changed ones still to download"
+          + (f", {stuck} of which failed at least {QUICK_TRIES} times" if stuck else ""))
 
 
 def main():

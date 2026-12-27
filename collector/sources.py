@@ -51,7 +51,8 @@ CHUNK = 1 << 20         # bytes to copy at a time
 SAVE_EVERY = 5000       # CVEs to save per transaction while loading the full download
 MAX_PER_UPDATE = 6000   # changed CVEs to download in one update; the rest wait for the next one
 DOWNLOADS_AT_ONCE = 8   # changed CVEs to download at the same time
-MAX_TRIES = 20          # give up on a changed CVE after this many failed downloads
+QUICK_TRIES = 20        # try a changed CVE in every update until it has failed this often, and then only now and then
+SLOW_RETRY_HOURS = 6    # how long to wait between those later tries
 HN_DAYS = 14            # how far back to look for Hacker News stories, and to keep their votes current
 WORDPRESS_PAGES = 40    # pages of 250 plugins, most popular first
 MIN_KEV = 1000          # fewer entries than this means the download is incomplete
@@ -337,7 +338,7 @@ def queue_changes(db):
             for entry in reversed(entries):  # oldest first, so that the newest change to a CVE is the one that stays
                 for item in entry.get("new", []) + entry.get("updated", []):
                     if CVE_RE.fullmatch(item["cveId"]):
-                        db.execute("INSERT OR REPLACE INTO pending VALUES(?,?,0)",
+                        db.execute("INSERT OR REPLACE INTO pending(id,updated) VALUES(?,?)",
                                    (item["cveId"], item.get("dateUpdated") or ""))
             set_state(db, "cve_cursor", entries[0]["fetchTime"])
     return note
@@ -357,19 +358,27 @@ def download_cve(cve, expected):
 def update_cve(db, cfg):
     """CVE List: details, severity ratings and signs of attack. Only downloads the records that changed."""
     note = queue_changes(db)
-    done = failed = 0
+    done = 0
+    new_failures = False  # whether a CVE failed that isn't known to keep failing
     # CVEs that failed before go last, so that they can't hold up the others
-    jobs = db.execute("SELECT id,updated FROM pending ORDER BY tries,id LIMIT ?", (MAX_PER_UPDATE,)).fetchall()
+    jobs = db.execute("SELECT id,updated,tries FROM pending WHERE next_try IS NULL OR next_try<=? ORDER BY tries,id LIMIT ?",
+                      (iso(now()), MAX_PER_UPDATE)).fetchall()
     with ThreadPoolExecutor(DOWNLOADS_AT_ONCE) as pool:
         for start in range(0, len(jobs), 400):  # save now and then, so that stopping halfway loses little
             batch = jobs[start:start + 400]
-            results = list(pool.map(lambda job: download_cve(*job), batch))
+            results = list(pool.map(lambda job: download_cve(*job[:2]), batch))
             with db:
-                for (cve, _), (row, error) in zip(batch, results):
+                for (cve, _, tries), (row, error) in zip(batch, results):
                     if error:
-                        failed += 1
-                        log.debug("%s: %s", cve, error)
-                        db.execute("UPDATE pending SET tries=tries+1 WHERE id=?", (cve,))
+                        tries += 1
+                        next_try = None
+                        if tries >= QUICK_TRIES:
+                            next_try = iso(now() + dt.timedelta(hours=SLOW_RETRY_HOURS))
+                            log.warning("%s failed %d times, trying again in %d hours: %s", cve, tries, SLOW_RETRY_HOURS, error)
+                        else:
+                            log.debug("%s: %s", cve, error)
+                        new_failures = new_failures or tries <= QUICK_TRIES
+                        db.execute("UPDATE pending SET tries=?,next_try=? WHERE id=?", (tries, next_try, cve))
                         continue
                     done += 1
                     if row:
@@ -377,13 +386,10 @@ def update_cve(db, cfg):
                     else:
                         delete_cves(db, [cve])
                     db.execute("DELETE FROM pending WHERE id=?", (cve,))
-    with db:
-        for (cve,) in db.execute("SELECT id FROM pending WHERE tries>=?", (MAX_TRIES,)).fetchall():
-            log.warning("giving up on %s after %d tries", cve, MAX_TRIES)
-            db.execute("DELETE FROM pending WHERE id=?", (cve,))
-    if jobs and not done:
+    if new_failures and not done:  # a few CVEs that always fail don't mean that the source is down
         raise RuntimeError(f"none of {len(jobs)} changed records could be downloaded")
-    return note + f"{done} records updated, {failed} to retry"
+    waiting = db.execute("SELECT count(*) FROM pending").fetchone()[0]
+    return note + f"{done} records updated, {waiting} still to download"
 
 
 # ---------- other sources ----------
