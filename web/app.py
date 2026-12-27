@@ -91,6 +91,9 @@ class App:
             return hit[1]
         db = self.data.connect()
         try:
+            if view is not health and not state(db, "scored_at"):  # the collector is still busy for the first time
+                return message("503 Service Unavailable", "Almost ready", "The first download of the data is still running. It takes "
+                               "a few minutes, and then the ranking appears here.", retry=60)
             result = view(self, db, arg)
         finally:
             db.close()
@@ -121,8 +124,7 @@ class App:
         except Exception:
             log.exception("%s failed", path)
             return message("500 Internal Server Error", "Something went wrong", "The page couldn't be made. Please try again.")
-        status, headers, body = message("503 Service Unavailable", *problem)
-        return status, [*headers, ("Retry-After", "60")], body
+        return message("503 Service Unavailable", *problem, retry=60)
 
     def __call__(self, environ, start_response):
         method, path = environ["REQUEST_METHOD"], environ.get("PATH_INFO") or "/"
