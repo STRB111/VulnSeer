@@ -5,6 +5,7 @@ Run from this folder with: python3 -m unittest test_server
 import json, sqlite3, subprocess, sys, tempfile, unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 import server
 
@@ -99,8 +100,17 @@ class Tests(unittest.TestCase):
         self.assertEqual((failed, found["total"]), (False, 7))
         self.assertEqual([(i["id"], i["score"], i["new"], i["rise"]) for i in found["items"]], [("CVE-2026-10002", 35, True, 6.5)])
         asked = Path(f"{self.data}.asked").read_text().splitlines()
-        self.assertEqual([json.loads(line) for line in asked],
-                         [{"ask": "search", "limit": 20, "offset": 0, "q": "gizmo", "show": ["new"], "time": "30d"}] * 2)
+        question = {"ask": "search", "limit": 20, "offset": 0, "q": "gizmo", "show": ["new"], "time": "30d"}
+        self.assertEqual([json.loads(line) for line in asked], [question, {"ask": "search", "limit": 1}, question])
+
+    def test_a_wrong_first_question_fails_at_once(self):
+        app = self.with_filter("""
+import json, sys
+for line in sys.stdin:
+    print(json.dumps({"error": "too many words"} if "q" in json.loads(line) else {"total": 0, "items": []}), flush=True)
+""")
+        with mock.patch.object(server.time, "sleep", side_effect=AssertionError("it waited")):
+            self.assertEqual(self.use("list_cves", app, q="x"), ("Error: too many words", True))
 
     def test_rises_have_a_beginning(self):
         app = self.with_filter("""
