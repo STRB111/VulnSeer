@@ -16,7 +16,8 @@ CREATE TABLE cves(
   versions TEXT,           -- the affected versions in one short line for lists, such as "Widget < 1.31 (and 2 more products)".
                            -- The rest is in the table affected. Empty if the record doesn't give any. NULL if not known yet
   published TEXT,          -- time
-  updated TEXT,            -- time. Must change whenever the title, vendor, product or description does, because search depends on it
+  updated TEXT,            -- time. Must change whenever the title, vendor, product, description
+                           -- or a name in the table affected does, because search depends on it
   cvss REAL,               -- severity rating, 0 to 10. May be NULL
   cvss_version TEXT,       -- such as 3.1. May be NULL
   cvss_by TEXT,            -- who set the rating: CNA for the organization that reported the CVE, otherwise a name. May be NULL
