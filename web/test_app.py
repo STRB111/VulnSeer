@@ -177,6 +177,18 @@ class Tests(unittest.TestCase):
         with f.lock, self.assertRaisesRegex(data.FilterError, "busy"):
             f.ask("search")
 
+    def test_waiting_searches_leave_room_for_other_pages(self):
+        self.assertLess(data.SEARCHES_AT_ONCE, app.THREADS)
+        self.app.filter = f = self.filter_program('{"total": 0, "items": []}')
+        for _ in range(data.SEARCHES_AT_ONCE):
+            f.places.acquire()
+        with self.assertLogs("web") as logs:
+            self.assertEqual(self.get("/", "q=x")[0], 503)
+        self.assertIn("too many searches at once", logs.output[0])
+        self.assertEqual(self.get("/cve/CVE-2026-10003")[0], 200)
+        f.places.release()
+        self.assertEqual([self.get("/", f"q=x{n}")[0] for n in range(3)], [200] * 3)  # each search gives its place back
+
     def test_a_file_that_is_being_changed(self):
         """Without WAL mode a reader must wait, not read half of a change."""
         self.app.data.path = path = Path(self.tmp.name, "changing.db")
