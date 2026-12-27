@@ -22,16 +22,40 @@ from sources import QUICK_TRIES, SOURCES, register_sources
 log = logging.getLogger("collector")
 
 
+# The numbers that settings.json must have, by group. ranker.py explains the ones that decide scores
+NEEDED = {
+    "minute_offsets": tuple(SOURCES),
+    "weights": ("severity", "usage", "prevalence", "publicity"),
+    "usage": ("confirmed_attacks", "ready_made_exploit", "public_exploit", "epss_factor"),
+    "publicity": ("half_life_days", "window_days", "full_marks_at", "votes_per_extra_point"),
+}
+ABOVE_ZERO = ("cycle_minutes", "half_life_days", "full_marks_at", "votes_per_extra_point")  # scores or times divide by these
+
+
 def load_settings(path):
     """Read settings.json. Raises ValueError if it lacks something that a newer version needs, or can't be used."""
     cfg = json.loads(Path(path).read_text())
-    missing = [name for name in SOURCES if name not in cfg.get("minute_offsets", {})]
-    if missing:
-        raise ValueError(f"minute_offsets has no time for {', '.join(missing)}")
-    if "ready_made_exploit" not in cfg.get("usage", {}):
-        raise ValueError("usage has no ready_made_exploit")
-    if not cfg.get("cycle_minutes", 0) > 0:
-        raise ValueError("cycle_minutes must be more than 0")
+
+    def check(group, where, names):
+        """Check that group is an object, and that each of the names in it is a number."""
+        if not isinstance(group, dict):
+            raise ValueError(f"{where or 'the file'} must be an object, with names and values in curly brackets")
+        for name in names:
+            full, value = f"{where} {name}".strip(), group.get(name)
+            if name not in group:
+                raise ValueError(f"{full} is missing")
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:  # not isinstance: True is an int too
+                raise ValueError(f"{full} must be a number that isn't negative, not {json.dumps(value)}")
+            if name in ABOVE_ZERO and value == 0:
+                raise ValueError(f"{full} must be more than 0")
+
+    check(cfg, "", ("cycle_minutes", "unscored_severity", *(["no_data_share"] if "no_data_share" in cfg else [])))
+    for where, names in NEEDED.items():
+        check(cfg.get(where, {}), where, names)
+    stories = cfg["publicity"].get("story_value")
+    check(stories, "publicity story_value", stories or ())
+    if sum(cfg["weights"][part] for part in NEEDED["weights"] if part != "prevalence") == 0:
+        raise ValueError("weights needs a part other than prevalence that is more than 0")
     return cfg
 
 
@@ -119,6 +143,11 @@ def main():
     except sqlite3.Error as e:
         sys.exit(f"collector: can't use {args.db}: {e}")
     register_sources(db)
+    if args.command != "status":
+        try:
+            load_settings(args.settings)
+        except (OSError, ValueError) as e:
+            sys.exit(f"collector: can't use {args.settings}: {e}")
     if args.command == "run":
         run(db, args.settings)
     elif args.command == "once":
