@@ -138,6 +138,19 @@ class Tests(unittest.TestCase):
         self.score("DELETE FROM kev")
         self.assertEqual(self.ids(q="cisa"), [])
 
+    def test_every_affected_product_can_be_found(self):
+        self.score(*(f"INSERT INTO affected VALUES('CVE-2026-10001',{n},{names},'[]','[]',NULL)" for n, names in enumerate((
+            "'Acme','Orchid','amberlib'", "'Umbrella','Cobalt','@scope/quartz-lib'", "NULL,'Cobalt',NULL"))))
+        for q in ("orchid", "amberlib", "umbrella", "cobalt", "@scope/quartz-lib", "script cobalt"):
+            self.assertEqual(self.ids(q=q), ["1"], q)
+        self.assertEqual(self.ask(q="cobalt")["total"], 1)
+        self.assertEqual([i["id"][-1] for i in self.ask("events", q="cobalt")["items"]], ["1"])
+        # Names that change replace the old ones, even if the collector doesn't change "updated"
+        self.score("UPDATE affected SET product='Nickel' WHERE product='Cobalt'")
+        self.assertEqual((self.ids(q="cobalt"), self.ids(q="nickel")), ([], ["1"]))
+        self.score("DELETE FROM affected")
+        self.assertEqual((self.ids(q="nickel"), self.ids(q="script")), ([], ["1"]))
+
     def test_an_index_from_another_version_is_built_again(self):
         with closing(sqlite3.connect(self.index)) as db:
             db.executescript("DROP TABLE items; CREATE TABLE items(n INTEGER PRIMARY KEY, id TEXT); PRAGMA user_version=0")
