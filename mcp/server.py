@@ -205,7 +205,11 @@ class Filter:
         while "error" in (answer := self.ask_once({"ask": "search", **options})):
             if self.ready or time.monotonic() > give_up:
                 raise ValueError(answer["error"])
-            time.sleep(0.5)
+            # The error doesn't say whether the filter isn't ready or the question is wrong. If it can answer a simple
+            # question, it is ready, and the real one gets one more try
+            self.ready = "error" not in self.ask_once({"ask": "search", "limit": 1})
+            if not self.ready:
+                time.sleep(0.5)
         self.ready = True
         return answer
 
