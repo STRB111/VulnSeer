@@ -240,15 +240,15 @@ def load_baseline(db):
     response, day = open_full_download()
     log.info("loading the full CVE List for %s, this takes a few minutes", day)
     count, rows, unpublished = 0, [], []
-    with tempfile.TemporaryDirectory(dir=folder) as tmp:
-        outer, inner = Path(tmp, "outer.zip"), Path(tmp, "inner.zip")
-        with response, open(outer, "wb") as f:
-            shutil.copyfileobj(response, f, CHUNK)
-        with zipfile.ZipFile(outer) as z:  # the download is a zip file inside a zip file
-            name = next(n for n in z.namelist() if n.endswith(".zip"))
-            with z.open(name) as src, open(inner, "wb") as f:
-                shutil.copyfileobj(src, f, CHUNK)
-        outer.unlink()
+    # These files have no name, so the system removes them however this program ends, even if it is killed
+    with tempfile.TemporaryFile(dir=folder) as inner:
+        with tempfile.TemporaryFile(dir=folder) as outer:
+            with response:
+                shutil.copyfileobj(response, outer, CHUNK)
+            with zipfile.ZipFile(outer) as z:  # the download is a zip file inside a zip file
+                name = next(n for n in z.namelist() if n.endswith(".zip"))
+                with z.open(name) as src:
+                    shutil.copyfileobj(src, inner, CHUNK)
         with zipfile.ZipFile(inner) as z:
             for name in z.namelist():
                 match = CVE_FILE_RE.search(name)

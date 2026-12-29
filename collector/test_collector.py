@@ -140,6 +140,30 @@ class Tests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT id FROM cves").fetchall(), [("CVE-2026-0001",)])
             db.close()
 
+    @unittest.skipUnless(sys.platform == "linux", "other systems may show the files")
+    def test_a_killed_download_leaves_nothing_behind(self):
+        program = """
+import os, signal, sqlite3, sys
+import sources
+class Download:
+    sent = 0
+    def read(self, size):
+        self.sent += 1
+        if self.sent > 3:
+            os.kill(os.getpid(), signal.SIGKILL)
+        return b"x" * size
+    __enter__ = lambda self: self
+    __exit__ = lambda self, *error: None
+sources.open_full_download = lambda: (Download(), "2026-01-01")
+sources.load_baseline(sqlite3.connect(sys.argv[1]))
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "test.db")
+            path.touch()
+            done = subprocess.run([sys.executable, "-c", program, str(path)], cwd=Path(__file__).parent, capture_output=True, text=True)
+            self.assertEqual(done.returncode, -9, done.stderr)
+            self.assertEqual(list(Path(tmp).iterdir()), [path])
+
     def test_size_limit_is_on_the_unzipped_size(self):
         def response(body):
             r = io.BytesIO(gzip.compress(body))
