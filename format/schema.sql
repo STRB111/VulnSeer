@@ -17,7 +17,7 @@ CREATE TABLE cves(
                            -- The rest is in the table affected. Empty if the record doesn't give any. NULL if not known yet
   published TEXT,          -- time
   updated TEXT,            -- time. Must change whenever the title, vendor, product, description
-                           -- or a name in the table affected does, because search depends on it
+                           -- or a name in the tables affected and other_names does, because search depends on it
   cvss REAL,               -- severity rating, 0 to 10. May be NULL
   cvss_version TEXT,       -- such as 3.1. May be NULL
   cvss_by TEXT,            -- who set the rating: CNA for the organization that reported the CVE, otherwise a name. May be NULL
@@ -45,6 +45,13 @@ CREATE TABLE affected(
                            -- fix, but that later branches may have their own
   others TEXT,             -- whether versions in neither list are affected or unaffected. NULL if the record doesn't say
   PRIMARY KEY(cve, n));
+
+-- Optional table: more names to find a CVE by, such as products that include the affected one, or the names that another
+-- organization uses. Only searches use it, because it isn't known which versions of these are affected
+CREATE TABLE other_names(
+  id TEXT PRIMARY KEY,     -- a CVE number
+  names TEXT               -- vendors, products and packages that aren't in cves or affected, one on each line
+);
 
 -- CVEs that CISA, or whoever you trust, has confirmed are used in attacks
 CREATE TABLE kev(
