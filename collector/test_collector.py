@@ -406,6 +406,22 @@ sources.load_baseline(sqlite3.connect(sys.argv[1]))
         self.assertEqual(names([{"vendor": "Acme", "product": "n/a"}], added), ("Acme", "n/a"))
         self.assertEqual(names([{"vendor": "n/a", "product": "n/a"}]), ("n/a", "n/a"))
 
+    def test_other_names(self):
+        product = lambda name, *entries, **more: {"product": name, "versions": [
+            {"version": v, "status": s} for v, s in entries], **more}
+        def names(cna, *adp):
+            return sources.parse_cve({"cveMetadata": {"cveId": "CVE-2026-0001", "state": "PUBLISHED"},
+                                      "containers": {"cna": {"affected": cna}, "adp": [{"affected": a} for a in adp]}})[-1]
+        first = product("Widget_Pro", ("1", "affected"), vendor="Acme")
+        self.assertEqual(names([first]), [])
+        self.assertEqual(names([first], [product("widget pro", ("2", "affected"), vendor="ACME")]), [])  # nothing new
+        self.assertEqual(names([first], [product("Gadget", ("2", "affected"), vendor="Umbrella", packageName="lib")],
+                               [product("gadget"), product("n/a")]), ["Umbrella", "Gadget", "lib"])
+        self.assertEqual(names([product("Widget")], [product("Gadget", ("1", "affected"))]), [])  # both are already known
+        self.assertEqual(names([product("A"), product("B")]), ["B"])  # no versions at all
+        self.assertEqual(names([first], [product("Safe", ("2", "unaffected")), product("Fine", defaultStatus="unaffected")]), [])
+        self.assertEqual(names([first], [product("Bad", defaultStatus="affected")]), ["Bad"])
+
     def test_codes_in_titles(self):
         for title, plain in (("Booking &amp; Services", "Booking & Services"), ("A &#8211; B &#x2013; C", "A \u2013 B \u2013 C"),
                              ("Events &lt; 6.17", "Events < 6.17"), ("/x?a=1&copy=2 & more", "/x?a=1&copy=2 & more"), (None, "")):
@@ -484,11 +500,14 @@ sources.load_baseline(sqlite3.connect(sys.argv[1]))
         db.executescript(database.SCHEMA)
         for version in ("1", "2"):
             sources.save_cves(db, [sources.parse_cve({"cveMetadata": {"cveId": "CVE-2026-0001", "state": "PUBLISHED"}, "containers": {
+                "adp": [{"affected": [{"product": f"Y{version}"}, {"product": "Z"}]}],
                 "cna": {"affected": [{"vendor": "A", "product": "X", "versions": [{"version": version, "status": "affected"}]}]}}})])
         self.assertEqual(db.execute("SELECT versions FROM cves").fetchall(), [("X 2",)])
         self.assertEqual(db.execute("SELECT * FROM affected").fetchall(), [("CVE-2026-0001", 0, "A", "X", "", '["2"]', "[]", None)])
+        self.assertEqual(db.execute("SELECT * FROM other_names").fetchall(), [("CVE-2026-0001", "Y2\nZ")])
         sources.delete_cves(db, ["CVE-2026-0001"])
-        self.assertEqual(db.execute("SELECT * FROM affected").fetchall(), [])
+        for table in ("affected", "other_names"):
+            self.assertEqual(db.execute(f"SELECT * FROM {table}").fetchall(), [])
 
     def test_a_database_without_versions_loads_every_cve_again_once(self):
         with tempfile.TemporaryDirectory() as tmp:

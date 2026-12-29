@@ -11,7 +11,7 @@ from urllib.parse import quote
 HERE = Path(__file__).parent
 FORMAT = "1"
 ANSWER_SECONDS = 10  # as long as the webpage waits
-OPTIONAL = {"metasploit"}  # tables in schema.sql that a data file may leave out
+OPTIONAL = {"metasploit", "other_names"}  # tables in schema.sql that a data file may leave out
 
 # SQL that is true when a column holds text that isn't a time or date. Missing values are allowed.
 NOT_A_TIME = ("{0} IS NOT NULL AND {0}!='' AND (julianday({0}) IS NULL"

@@ -13,7 +13,7 @@ INDEX = 3  # raise this when TABLES or what goes in them changes. An index from 
 NEWS_DAYS = 30  # how long a story counts as news, if the data file doesn't say
 
 # items    what searches filter and sort on. n is the CVE's row number in the data file. names has the vendor, product and
-#          package of everything the CVE affects, only to notice when they change
+#          package of everything the CVE affects, and its other names, only to notice when they change
 # news     when stories that name a CVE were published. n is the same as in items
 # rises    the score a CVE had just before it rose, and the time of the scoring that gave it that score
 # state    scored_at, rules: copied from the data file at the last update
@@ -42,13 +42,15 @@ CREATE TEMP TABLE fresh AS
 SELECT c.rowid n, c.id, c.updated, c.score, coalesce(c.published,'') published,
   max(substr(coalesce(c.published,''),1,10), coalesce(k.added,''), substr(coalesce(s.latest,''),1,10)) active,
   c.cvss IS NULL unscored, (c.exploitation IS 'active' OR k.id IS NOT NULL) exploited, k.added kev_added,
-  k.name kev_name, c.vendor, a.names
+  k.name kev_name, c.vendor, coalesce(a.names||' '||o.names, a.names, o.names) names
 FROM data.cves c
 LEFT JOIN data.kev k ON k.id=c.id
 LEFT JOIN (SELECT m.cve, max(s.published) latest FROM data.news_cves m JOIN data.news s USING(source,key)
            GROUP BY m.cve) s ON s.cve=c.id
 LEFT JOIN (SELECT cve, group_concat(DISTINCT coalesce(vendor,'')||' '||coalesce(product,'')||' '||coalesce(package,'')) names
-           FROM data.affected GROUP BY cve) a ON a.cve=c.id"""
+           FROM data.affected GROUP BY cve) a ON a.cve=c.id
+LEFT JOIN {other_names} o ON o.id=c.id"""
+NO_OTHER_NAMES = "(SELECT NULL id, NULL names WHERE 0)"  # stands in for the table, which a data file may leave out
 COLUMNS = ("updated", "score", "published", "active", "unscored", "exploited", "kev_added", "kev_name",
            "vendor", "names")  # items, without n and id
 
@@ -141,7 +143,8 @@ def bring_up_to_date(db):
         raise ValueError(f"the data file has format {new.get('format')}, but this filter reads format {FORMAT}")
     if not new.get("scored_at") or new["scored_at"] == old.get("scored_at"):
         return False
-    db.execute(FRESH)
+    has_names = db.execute("SELECT 1 FROM data.sqlite_master WHERE type='table' AND name='other_names'").fetchone()
+    db.execute(FRESH.format(other_names="data.other_names" if has_names else NO_OTHER_NAMES))
     db.execute("CREATE UNIQUE INDEX temp.fresh_n ON fresh(n)")
 
     # Remove CVEs that are gone, and those whose row number now belongs to another CVE

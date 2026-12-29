@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from database import UTC, get_state, iso, now, parse_time, set_state
-from versions import clean, read_affected, summary, to_save
+from versions import clean, other_names, read_affected, summary, to_save
 
 CVE_FILES = "https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/"
 CVE_RELEASES = "https://github.com/CVEProject/cvelistV5/releases/download/"
@@ -162,7 +162,8 @@ def plain_title(text):
 def parse_cve(rec):
     """Turn a CVE record into a row for save_cves, or None if the CVE isn't published (it was rejected or reserved).
 
-    The last value isn't for the cves table: it is the list of affected products, for the affected table.
+    The last two values aren't for the cves table: the list of affected products, for the affected table, and other names
+    to find the CVE by, for the table other_names.
     """
     meta = rec["cveMetadata"]
     if meta.get("state") != "PUBLISHED":
@@ -188,6 +189,7 @@ def parse_cve(rec):
                         if d.get("lang", "").lower().startswith("en")), "")
     ecosystem, package = find_package(affected)
     versions = read_affected(boxes)
+    known = [affected.get("vendor") or "", affected.get("product") or "", *(name for row in versions for name in row[:3])]
     return (
         meta["cveId"],
         plain_title(cna.get("title") or "").strip(),
@@ -205,6 +207,7 @@ def parse_cve(rec):
         package,
         summary(versions),
         versions,
+        other_names(boxes, known),
     )
 
 
@@ -216,14 +219,16 @@ SAVE_CVE = (f"INSERT INTO cves({','.join(CVE_COLUMNS)}) VALUES({','.join('?' * l
 
 def save_cves(db, rows):
     """Add or update CVEs. Their scores stay as they are until the next rescore."""
-    db.executemany(SAVE_CVE, [row[:-1] for row in rows])
-    db.executemany("DELETE FROM affected WHERE cve=?", [(row[0],) for row in rows])
+    db.executemany(SAVE_CVE, [row[:-2] for row in rows])
+    for table, column in (("affected", "cve"), ("other_names", "id")):
+        db.executemany(f"DELETE FROM {table} WHERE {column}=?", [(row[0],) for row in rows])
     db.executemany("INSERT INTO affected VALUES(?,?,?,?,?,?,?,?)",
-                   [(row[0], n, *product) for row in rows for n, product in enumerate(to_save(row[-1]))])
+                   [(row[0], n, *product) for row in rows for n, product in enumerate(to_save(row[-2]))])
+    db.executemany("INSERT INTO other_names VALUES(?,?)", [(row[0], "\n".join(row[-1])) for row in rows if row[-1]])
 
 
 def delete_cves(db, ids):
-    for table, column in (("cves", "id"), ("affected", "cve")):
+    for table, column in (("cves", "id"), ("affected", "cve"), ("other_names", "id")):
         db.executemany(f"DELETE FROM {table} WHERE {column}=?", [(i,) for i in ids])
 
 
