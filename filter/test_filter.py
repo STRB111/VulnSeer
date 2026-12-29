@@ -151,6 +151,14 @@ class Tests(unittest.TestCase):
         self.score("DELETE FROM affected")
         self.assertEqual((self.ids(q="nickel"), self.ids(q="script")), ([], ["1"]))
 
+    def test_other_names_can_be_found(self):
+        self.score("INSERT INTO other_names VALUES('CVE-2026-10001','Cobalt\nquartz_lib')")
+        self.assertEqual((self.ids(q="cobalt quartz script"), self.ids(q="old")), (["1"], ["3"]))
+        self.score("UPDATE other_names SET names='Nickel'")
+        self.assertEqual((self.ids(q="cobalt"), self.ids(q="nickel")), ([], ["1"]))
+        self.score("DROP TABLE other_names")  # it is optional
+        self.assertEqual((self.ids(q="nickel"), self.ids(q="script")), ([], ["1"]))
+
     def test_an_index_from_another_version_is_built_again(self):
         with closing(sqlite3.connect(self.index)) as db:
             db.executescript("DROP TABLE items; CREATE TABLE items(n INTEGER PRIMARY KEY, id TEXT); PRAGMA user_version=0")
