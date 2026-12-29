@@ -8,6 +8,8 @@ from text import since
 FORMAT = "1"  # the version of format/schema.sql that this webpage reads
 QUERY_SECONDS = 5  # a page that needs longer than this is given up
 MEMORY_MAP = 512 * 1024 * 1024  # how much of the data file SQLite may read through shared memory instead of copying
+SEARCHES_AT_ONCE = 16  # how many visitors may wait for the filter. Must be less than THREADS in app.py
+PLACE_SECONDS = 1  # how long another visitor waits for one of those places before hearing that the search is busy
 RESTART_SECONDS = 5  # the least time between two starts of a filter that keeps stopping
 log = logging.getLogger("web")
 # Everything the pages show about a CVE. Add a condition to the end. The first parameter is the date from which stories count.
@@ -105,6 +107,7 @@ class Filter:
     def __init__(self, command, data, timeout=10):
         self.command, self.timeout = [*command, str(Path(data).resolve())], timeout
         self.process, self.answers, self.started, self.lock = None, None, float("-inf"), threading.Lock()
+        self.places = threading.BoundedSemaphore(SEARCHES_AT_ONCE)
 
     def start(self):
         if time.monotonic() - self.started < RESTART_SECONDS:
@@ -138,7 +141,16 @@ class Filter:
 
     def ask(self, kind, **question):
         """The answer to a question, as a dict."""
-        # Without a limit here, visitors would queue behind a filter that hangs until no thread is left for other pages.
+        # Without a limit here, visitors would queue for slow searches until no thread is left for other pages.
+        if not self.places.acquire(timeout=PLACE_SECONDS):
+            raise FilterError("too many searches at once")
+        try:
+            return self.ask_in_turn(kind, question)
+        finally:
+            self.places.release()
+
+    def ask_in_turn(self, kind, question):
+        """The work of ask, for one question at a time."""
         if not self.lock.acquire(timeout=self.timeout):
             raise FilterError("the filter is still busy with other questions")
         try:

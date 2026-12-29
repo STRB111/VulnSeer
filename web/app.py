@@ -22,6 +22,7 @@ from rules_page import rules_page
 
 log = logging.getLogger("web")
 CACHED_PAGES = 1000
+THREADS = 40  # how many pages are made at once. Most of these only wait for the filter, so they cost little
 # Sent with every answer. The pages have no scripts, so the browser is told to run none.
 SECURITY = [("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; "
                                         "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"),
@@ -164,7 +165,7 @@ def main():
             ap.error(f"the filter can't be started: {err}")
     log.info("showing %s on http://%s:%d", a.data, a.host, a.port)
     # X-Forwarded-Proto may come from anyone, because it only decides between http and https in feed links.
-    serve(app, host=a.host, port=a.port, threads=8, ident=None,
+    serve(app, host=a.host, port=a.port, threads=THREADS, ident=None,
           trusted_proxy="*", trusted_proxy_headers={"x-forwarded-proto"}, clear_untrusted_proxy_headers=True)
 
 
