@@ -183,6 +183,31 @@ sources.load_baseline(sqlite3.connect(sys.argv[1]))
             path.write_text(json.dumps(CFG))
             self.assertEqual(collector.load_settings(path), CFG)
 
+    def test_settings_of_the_wrong_kind_are_explained(self):
+        group = lambda name, **change: {**CFG, name: {**CFG[name], **change}}
+        without = {k: v for k, v in CFG.items() if k != "no_data_share"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path, data = Path(tmp, "settings.json"), Path(tmp, "test.db")
+            for cfg, says in (([], "the file must be an object"), ({**CFG, "minute_offsets": None}, "minute_offsets must be an object"),
+                              ({**CFG, "cycle_minutes": "20"}, 'cycle_minutes must be a number that isn\'t negative, not "20"'),
+                              (group("weights", severity=True), "weights severity must be a number"),
+                              (group("weights", severity=0, usage=0, publicity=0), "weights needs a part"),
+                              (group("publicity", half_life_days=0), "publicity half_life_days must be more than 0"),
+                              (group("publicity", story_value={"hn": "1"}), "publicity story_value hn must be a number"),
+                              (group("publicity", story_value=None), "publicity story_value must be an object"),
+                              (group("minute_offsets", kev=-1), "minute_offsets kev must be a number")):
+                path.write_text(json.dumps(cfg))
+                with self.assertRaises(ValueError) as raised:
+                    collector.load_settings(path)
+                self.assertIn(says, str(raised.exception))
+            done = subprocess.run([sys.executable, collector.__file__, "--db", str(data), "--settings", str(path), "score"],
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("minute_offsets kev must be a number", done.stderr)
+            self.assertNotIn("Traceback", done.stderr)
+            path.write_text(json.dumps(without))  # this one may be left out
+            self.assertEqual(collector.load_settings(path), without)
+
     def test_change_log_split_across_chunks(self):
         data = json.dumps([{"fetchTime": f"2026-01-0{n}", "new": [{"t": "é]["}]} for n in (4, 3, 2, 1)], ensure_ascii=False).encode()
         chunks = lambda: (data[i:i + 3] for i in range(0, len(data), 3))
