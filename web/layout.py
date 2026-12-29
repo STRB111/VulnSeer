@@ -58,10 +58,12 @@ def redirect(url):
     return "302 Found", [("Location", url), ("Cache-Control", "no-store")], b""
 
 
-def message(status, heading, text, extra=""):
-    """A page that only says something, such as an error. It isn't cached. extra is HTML."""
+def message(status, heading, text, extra="", retry=None):
+    """A page that only says something, such as an error. It isn't cached. extra is HTML. retry is after how many seconds a
+    program may try again."""
     html = layout(heading, f"<h1>{e(heading)}</h1><p class=lead>{e(text)}</p>{extra}<p><a href='/'>Go to the ranking</a></p>", noindex=True)
-    return status, [("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store")], html.encode()
+    again = [("Retry-After", str(retry))] if retry else []
+    return status, [("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store"), *again], html.encode()
 
 
 def missing(text="That page doesn't exist.", record=None):

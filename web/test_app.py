@@ -229,6 +229,15 @@ class Tests(unittest.TestCase):
         with self.assertLogs("web"):
             self.assertEqual(self.get("/")[0], 503)
 
+    def test_before_the_first_scoring(self):
+        self.set("DELETE FROM state WHERE key IN ('scored_at','settings','rules')")
+        for path in ("/", "/feed", "/how-we-rank", "/cve/CVE-2026-10003"):
+            status, html, headers = self.get(path)
+            self.assertEqual((status, headers["Retry-After"]), (503, "60"), path)
+            self.assertIn("The first download of the data is still running", html)
+        self.assertEqual(self.filter.asked, [])
+        self.assertEqual((self.get("/health")[0], self.get("/static/style.css")[0]), (200, 200))
+
     def test_exact_cve_goes_to_its_page(self):
         self.assertEqual(self.get("/", "q=cve-2026-10001")[2]["Location"], "/cve/CVE-2026-10001")
         self.assertEqual(self.get("/cve/cve-2026-10001")[0], 302)
