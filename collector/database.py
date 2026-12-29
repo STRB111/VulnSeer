@@ -1,6 +1,8 @@
 """The data file that the collector fills. format/schema.sql explains the tables that other components read."""
 import datetime as dt
 import sqlite3
+from pathlib import Path
+from urllib.parse import quote
 
 UTC = dt.timezone.utc
 
@@ -65,6 +67,15 @@ def open_db(path):
     with db:
         set_state(db, "format", FORMAT)
     return db
+
+
+def open_to_read(path):
+    """Open the data file without changing it, which any user who can read it may do."""
+    path = Path(path).resolve()
+    # In WAL mode, SQLite needs the -wal file even to read. It is gone while the collector is stopped, and this user may not
+    # be allowed to create it. Nobody is writing then, so "immutable" can tell SQLite to do without.
+    idle = not Path(f"{path}-wal").exists()
+    return sqlite3.connect(f"file:{quote(str(path))}?mode=ro{'&immutable=1' if idle else ''}", uri=True, timeout=30)
 
 
 def upgrade(db):

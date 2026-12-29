@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from database import iso, now, open_db
+from database import iso, now, open_db, open_to_read
 from ranker import rescore
 from sources import QUICK_TRIES, SOURCES, register_sources
 
@@ -136,8 +136,13 @@ def main():
     ap.add_argument("source", nargs="?", choices=list(SOURCES), help="only for once")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
-    if args.command == "status" and not Path(args.db).is_file():
-        sys.exit(f"collector: there is no data file at {args.db}")  # opening it would make an empty one
+    if args.command == "status":  # only looks, so it doesn't need to be allowed to write
+        if not Path(args.db).is_file():
+            sys.exit(f"collector: there is no data file at {args.db}")
+        try:
+            return print_status(open_to_read(args.db))
+        except sqlite3.Error as e:
+            sys.exit(f"collector: can't read {args.db}: {e}")
     try:
         db = open_db(args.db)
     except sqlite3.Error as e:
@@ -154,10 +159,8 @@ def main():
         cfg = load_settings(args.settings)
         ok = [update(db, cfg, name) for name in ([args.source] if args.source else SOURCES)]
         sys.exit(0 if all(ok) else 1)
-    elif args.command == "score":
-        print(rescore(db, load_settings(args.settings)), "scores changed")
     else:
-        print_status(db)
+        print(rescore(db, load_settings(args.settings)), "scores changed")
 
 
 if __name__ == "__main__":
