@@ -57,6 +57,7 @@ The index is updated by each `find`, which is also when it learns of rising scor
 - **Score:** 0 to 100, higher means look at it sooner. By default severity (CVSS) counts for 70, and use in attacks, number of users and publicity for 10 each. It doesn't know what you run or expose.
 - **Missing data:** without a CVSS rating, severity counts as 5.0 of 10 until one arrives. `find --show unscored` lists those CVEs. Without data on users, that part is left out and the rest scaled up to 100.
 - **"versions not given":** the CVE record doesn't list any, or hasn't been read yet. It doesn't mean that a product is safe.
+- **A match that doesn't show your word:** another organization, such as Red Hat or Siemens, named that product in the CVE record. The affected versions shown are for the product the reporter named, not for that one.
 - **Freshness:** `scored_at`, in `--json` and the MCP tools, is the last scoring, in UTC. A source can still be behind, so check `collector.py --db vulnseer.db status` for each one's last update.
 
 ## Collect
