@@ -7,7 +7,7 @@ from urllib.parse import quote
 UTC = dt.timezone.utc
 
 FORMAT = "1"  # raise this when a change to the tables would break a filter or webpage that reads them
-READER = "3"  # raise this when sources.py or versions.py gets something else from CVE records, to read them all again
+READER = "4"  # raise this when sources.py or versions.py gets something else from CVE records, to read them all again
 # pending, pages and installs, and the extra columns of cves and sources, are only for the collector itself:
 #   installs  how many people use a package; cves.ecosystem and cves.package say which one a CVE is about
 #   pending   changed CVEs that still have to be downloaded, how often that has failed, and when to try again (empty: in the
@@ -24,6 +24,7 @@ CREATE INDEX IF NOT EXISTS cves_score ON cves(score DESC);
 CREATE TABLE IF NOT EXISTS affected(
   cve TEXT, n INTEGER, vendor TEXT, product TEXT, package TEXT, versions TEXT, unaffected TEXT, others TEXT,
   PRIMARY KEY(cve, n)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS other_names(id TEXT PRIMARY KEY, names TEXT) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS kev(
   id TEXT PRIMARY KEY, name TEXT, added TEXT, due TEXT, ransomware TEXT, action TEXT);
 CREATE TABLE IF NOT EXISTS metasploit(id TEXT PRIMARY KEY, name TEXT, url TEXT);

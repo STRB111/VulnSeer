@@ -117,6 +117,25 @@ def read_affected(boxes):
     return named if any(re.search(r"\d", row[1]) for row in named) else []
 
 
+def other_names(boxes, known):
+    """The vendors, products and packages that the record names besides the known ones, whoever added them. For searches.
+
+    read_affected takes one container, but others can name more: a product that has the flaw because it includes the first
+    one, or the same product under another name. Products that are only listed as unaffected are left out.
+    """
+    plain = lambda name: name.replace("_", " ").replace("\\", "").lower()  # some are written like dir-816_firmware
+    known, found = {plain(name) for name in known}, {}
+    for box in boxes:
+        for product in box.get("affected") or []:
+            vendor, name, package, affected, unaffected, others = read_product(product)
+            if not affected and others != "affected" and (unaffected or others):
+                continue
+            for text in (vendor, name, package):
+                if text and plain(text) not in known:
+                    found.setdefault(plain(text), text)
+    return list(found.values())
+
+
 def cut(text, length):
     return text if len(text) <= length else text[:length - 1].rstrip() + "…"
 
