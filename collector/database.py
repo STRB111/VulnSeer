@@ -5,7 +5,7 @@ import sqlite3
 UTC = dt.timezone.utc
 
 FORMAT = "1"  # raise this when a change to the tables would break a filter or webpage that reads them
-READER = "2"  # raise this when sources.py or versions.py gets something else from CVE records, to read them all again
+READER = "3"  # raise this when sources.py or versions.py gets something else from CVE records, to read them all again
 # pending, pages and installs, and the extra columns of cves and sources, are only for the collector itself:
 #   installs  how many people use a package; cves.ecosystem and cves.package say which one a CVE is about
 #   pending   changed CVEs that still have to be downloaded, how often that has failed, and when to try again (empty: in the

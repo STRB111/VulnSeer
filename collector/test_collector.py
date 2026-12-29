@@ -406,6 +406,13 @@ sources.load_baseline(sqlite3.connect(sys.argv[1]))
         self.assertEqual(names([{"vendor": "Acme", "product": "n/a"}], added), ("Acme", "n/a"))
         self.assertEqual(names([{"vendor": "n/a", "product": "n/a"}]), ("n/a", "n/a"))
 
+    def test_codes_in_titles(self):
+        for title, plain in (("Booking &amp; Services", "Booking & Services"), ("A &#8211; B &#x2013; C", "A \u2013 B \u2013 C"),
+                             ("Events &lt; 6.17", "Events < 6.17"), ("/x?a=1&copy=2 & more", "/x?a=1&copy=2 & more"), (None, "")):
+            row = sources.parse_cve({"cveMetadata": {"cveId": "CVE-2026-0001", "state": "PUBLISHED"},
+                                     "containers": {"cna": {"title": title}}})
+            self.assertEqual(row[1], plain)
+
     def test_status_does_not_make_a_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             for path, said in ((Path(tmp, "typo.db"), "there is no data file"), (Path(tmp), "there is no data file")):
